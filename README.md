@@ -107,3 +107,7 @@ This is an early version. Please keep its limits in mind:
 | `scripts` | Packaging, tests and stand-in servers |
 
 Screenshots use made-up data and a server on the same Mac.
+
+## License
+
+[MIT](LICENSE)
