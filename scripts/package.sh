@@ -1,11 +1,17 @@
 #!/bin/bash
-# Builds build/Connection.app
+# Builds build/Connection.app for this Mac. ARCHS="arm64 x86_64" makes it run on Apple silicon and Intel.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-CONFIG=${CONFIG:-release}
-swift build -c $CONFIG --product Connection
+CONFIG=${CONFIG:-release} ARCHS=${ARCHS:-$(uname -m)}
 APP=${APP:-build/Connection.app}; rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$(swift build -c $CONFIG --show-bin-path)/Connection" "$APP/Contents/MacOS/"
+# Each architecture gets its own folder: in a shared one, the last build replaces the others.
+build() { swift build -c $CONFIG --triple $1-apple-macosx14.0 --scratch-path "${SCRATCH:-.build}/$1" "${@:2}"; }
+JOBS=() SLICES=()
+for A in $ARCHS; do build $A --product Connection & JOBS+=($!); done
+for J in "${JOBS[@]}"; do wait $J; done
+for A in $ARCHS; do SLICES+=("$(build $A --show-bin-path)/Connection"); done
+lipo -create "${SLICES[@]}" -output "$APP/Contents/MacOS/Connection"
+strip -S -x "$APP/Contents/MacOS/Connection"   # debug information holds the paths of the Mac it was built on
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 swift scripts/icon.swift "$T/Connection.iconset"; iconutil -c icns "$T/Connection.iconset" -o "$APP/Contents/Resources/Connection.icns"
 cat > "$APP/Contents/Info.plist" <<P

@@ -63,6 +63,22 @@ Any server can be reached through Tor or another SOCKS proxy. Connection asks be
 
 ![Saved connections](docs/connections.png)
 
+## Install
+
+With [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask massan71/tap/connection
+```
+
+Connection is signed ad hoc and not notarized by Apple. The cask removes the quarantine flag after installing, so macOS opens it without a Gatekeeper warning.
+
+### Or download it
+
+Get `Connection-1.0.zip` from the [latest release](https://github.com/massan71/connection/releases/latest). It runs on Apple silicon and Intel Macs with macOS 14 or later.
+
+Unzip it and move **Connection** to Applications. A downloaded copy is blocked by macOS the first time. Try to open it once, then go to **System Settings > Privacy & Security** and choose **Open Anyway**.
+
 ## Build it
 
 You need macOS 14 or later and a recent Xcode. It is developed with Swift 6.4.
@@ -74,7 +90,7 @@ scripts/package.sh
 open build/Connection.app
 ```
 
-The app is signed ad hoc and not notarized. A copy moved to another Mac will be stopped by Gatekeeper at first.
+Add `ARCHS="arm64 x86_64"` before `scripts/package.sh` for a build that runs on both kinds of Mac.
 
 Google Drive, Dropbox, OneDrive, SharePoint and Box only let registered apps in. Register your own app with each service you use, then enter its client ID in **Settings > Cloud Apps**, which also shows the redirect address to use.
 
@@ -92,6 +108,7 @@ This is an early version. Please keep its limits in mind:
 
 - FTP and SFTP uploads aren't compared with the server's copy, except in Anti-Tamper folders, which read every file back.
 - The cloud services, S3 and Azure have been tested against stand-in servers, not the real ones.
+- The Intel version has only been tested on an Apple silicon Mac, through Rosetta.
 - Mac-to-Mac transfers have been tested between two copies on one Mac and over simulated networks, not between two physical Macs.
 - The encryption and the custody and handover proofs have not been independently reviewed. Have an expert review them before relying on them for casework. A handover proof shows which Macs were involved, not which people.
 - To connect two Macs over the internet, the app asks a public address service (Cloudflare's by default) for your public address. You can change it in Settings.
