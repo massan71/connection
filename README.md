@@ -1,0 +1,109 @@
+# Connection
+
+A native macOS file-transfer app: two panes side by side, a connection count that tunes itself, and an undo that works on servers.
+
+![Two panes comparing a local folder with a server while files upload](docs/transfer.png)
+
+Built with SwiftUI and AppKit, with no third-party dependencies.
+
+## Connects to
+
+- FTP and FTPS, SFTP, WebDAV
+- Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean Spaces and other S3-compatible storage
+- Azure Blob Storage
+- Google Drive, Dropbox, OneDrive, SharePoint and Box
+- SSH, with a built-in terminal
+- Another Mac running Connection
+
+## What's different
+
+### Rewind
+
+Uploads, renames and deletes are recorded on a timeline. Drag it back to see how a folder looked, then undo step by step or go straight back to that point. Old versions are kept on your Mac, not on the server, for 30 days and up to 5 GB. Changes larger than the limit you set ask first, because they can't be undone.
+
+![Looking at a server folder as it was before four files were uploaded](docs/rewind.png)
+
+### FastAdapt
+
+Connection measures throughput while it transfers and adds or removes parallel connections to find what works best for each server. It remembers the result for next time. Where the protocol allows it, large files are split across connections.
+
+### Checked uploads
+
+Every upload to S3, Azure, Google Drive, Dropbox, OneDrive, SharePoint, Box and WebDAV is compared with what the server received, using the checksum each service supports. A damaged copy is sent again, and reported if it keeps arriving damaged. WebDAV has no standard checksum, so there the file is read back, which takes extra time. SharePoint rewrites Office files as it stores them, so those can't be compared.
+
+### Compare
+
+Highlights what exists on only one side or differs in size, and sends the difference across in one click. It compares names and sizes in the two folders shown, not file contents.
+
+### Bookmark bar
+
+Your saved sites sit under the toolbar, one click away.
+
+### Mount in Finder
+
+Opens a folder on any connected server as a drive in Finder.
+
+### Encryption at the source
+
+Files and their names can be encrypted on your Mac with AES-256 before they are uploaded, so the storage provider sees neither.
+
+### Anti-Tamper
+
+An encrypted folder for artifacts that must not change, such as forensic evidence. From the app, items can't be replaced, renamed or deleted. Each one is logged with its SHA-256 fingerprint in a custody log that can be checked and exported.
+
+![An Anti-Tamper folder holding case files](docs/anti-tamper.png)
+
+### Mac to Mac
+
+Pair two Macs and transfer directly between them, on a local network or over the internet. Keys are generated on each Mac, and private keys never leave it. The other Mac's identity is rechecked throughout the connection. A handover is signed by both Macs and leaves a proof that can be verified later.
+
+### Tor and SOCKS
+
+Any server can be reached through Tor or another SOCKS proxy. Connection asks before it uses a server that isn't encrypted.
+
+![Saved connections](docs/connections.png)
+
+## Build it
+
+You need macOS 14 or later and a recent Xcode. It is developed with Swift 6.4.
+
+```bash
+git clone https://github.com/massan71/connection.git
+cd connection
+scripts/package.sh
+open build/Connection.app
+```
+
+The app is signed ad hoc and not notarized. A copy moved to another Mac will be stopped by Gatekeeper at first.
+
+Google Drive, Dropbox, OneDrive, SharePoint and Box only let registered apps in. Register your own app with each service you use, then enter its client ID in **Settings > Cloud Apps**, which also shows the redirect address to use.
+
+## Tests
+
+```bash
+scripts/test.sh
+```
+
+This runs the engine against small stand-in servers on localhost; it needs Python 3. Run some of the suites with, for example, `SUITES="ftp s3" scripts/test.sh`.
+
+## Status
+
+This is an early version. Please keep its limits in mind:
+
+- FTP and SFTP uploads aren't compared with the server's copy, except in Anti-Tamper folders, which read every file back.
+- The cloud services, S3 and Azure have been tested against stand-in servers, not the real ones.
+- Mac-to-Mac transfers have been tested between two copies on one Mac and over simulated networks, not between two physical Macs.
+- The encryption and the custody and handover proofs have not been independently reviewed. Have an expert review them before relying on them for casework. A handover proof shows which Macs were involved, not which people.
+- To connect two Macs over the internet, the app asks a public address service (Cloudflare's by default) for your public address. You can change it in Settings.
+
+## Layout
+
+| Folder | Contents |
+| --- | --- |
+| `Sources/Connection` | The app |
+| `Sources/FTPCore` | Protocols, FastAdapt, Rewind, encryption and Mac-to-Mac |
+| `Sources/CCurl` | Small C layer over the system's libcurl and pseudo-terminals |
+| `Sources/ftpcheck` | The engine's checks |
+| `scripts` | Packaging, tests and stand-in servers |
+
+Screenshots use made-up data and a server on the same Mac.
