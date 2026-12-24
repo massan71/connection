@@ -8,6 +8,7 @@ final class Transfer: Identifiable {
     let id = UUID()
     let title: String
     let symbol: String
+    let tone: Tone
     var phase = "Looking…"
     var state = State.running
     var done: Int64 = 0
@@ -18,7 +19,7 @@ final class Transfer: Identifiable {
     @ObservationIgnored var task: Task<Void, Never>?
     @ObservationIgnored private var last: (Date, Int64)?
     @ObservationIgnored private var finishedPhases: Int64 = 0
-    init(_ title: String, _ symbol: String) { self.title = title; self.symbol = symbol }
+    init(_ title: String, _ symbol: String, _ tone: Tone) { self.title = title; self.symbol = symbol; self.tone = tone }
 
     var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
     var speed: Double { speeds.suffix(5).reduce(0, +) / Double(max(1, speeds.suffix(5).count)) }
@@ -42,7 +43,7 @@ final class AppModel {
     private(set) var live: [UUID: LiveServer] = [:]    // by server
     var transfers: [Transfer] = []
     var editing: Server?
-    var compares = false
+    var compares = Prefs.bool(Prefs.compares, false)
     /// Goes up whenever a timeline changes, so views reread it.
     private(set) var historyVersion = 0
     let history: History
@@ -52,6 +53,7 @@ final class AppModel {
     let left: Pane, right: Pane
     var active: Pane
     private let file: URL
+    @ObservationIgnored private var hasReopened = false
     static let macPlace = "mac"
 
     /// Most bytes Rewind keeps for one change.
@@ -114,6 +116,16 @@ final class AppModel {
         for p in [left, right] where p.live === l { p.reset() }
     }
 
+    /// Kept even while reopening is off, so that turning it on works from the next launch.
+    fileprivate func remember(_ s: Server, on p: Pane) { UserDefaults.standard.set([p === left ? "left" : "right", s.id.uuidString], forKey: Prefs.lastConnection) }
+    /// Opens the connection used last, once per launch, if that's wanted and it still exists.
+    func reopenLast() {
+        guard !hasReopened else { return }
+        hasReopened = true
+        guard Prefs.bool(Prefs.reopens, false), let last = UserDefaults.standard.stringArray(forKey: Prefs.lastConnection), last.count == 2, let s = servers.first(where: { $0.id.uuidString == last[1] }) else { return }
+        Task { await (last[0] == "left" ? left : right).open(s) }
+    }
+
     /// Shows a site from the bookmark bar, without taking the place of this Mac's files where that can be avoided.
     func openBookmark(_ s: Server) {
         if let p = [left, right].first(where: { $0.live?.server.id == s.id }) { active = p; return }
@@ -146,7 +158,7 @@ final class AppModel {
             try await r.finish()
         }
         do { try await attempt(undoLimit) } catch let e as TooLargeToUndo {
-            guard await Dialogs.choose("Continue without undo?", "This would replace or delete \(e.bytes.formatted(.byteCount(style: .file))), more than Rewind keeps for one change. You can raise the limit in Settings.",
+            guard await Dialogs.choose("Continue without undo?", "This would replace or delete \(e.bytes.formatted(.byteCount(style: .file))), more than Rewind keeps for one change. You can raise the limit in Preferences.",
                                  ["Cancel", "Continue Without Undo"], critical: true) == 1 else { throw RemoteError(reason: .cancelled, message: "Cancelled") }
             try await attempt(nil)
         }
@@ -162,6 +174,19 @@ final class AppModel {
             try await pool.run(jobs) { p in Task { @MainActor in transfer?.update(p) } }
             await MainActor.run { transfer?.finishPhase(bytes) }
         }
+    }
+
+    /// Lists a transfer and shows it, without closing a panel that's being used.
+    func begin(_ t: Transfer, in p: Pane) {
+        transfers.insert(t, at: 0)
+        guard Prefs.bool(Prefs.opensTransfers, true), left.panel != .transfers, right.panel != .transfers else { return }
+        if let free = [p, other(p)].first(where: { $0.panel == nil }) { free.show(.transfers) }
+    }
+
+    /// Leaves the result on show for a moment before clearing it away, if that's wanted. Failures always stay.
+    func finished(_ t: Transfer) {
+        guard Prefs.bool(Prefs.clearsFinished, false) else { return }
+        Task { try? await Task.sleep(nanoseconds: 3_000_000_000); transfers.removeAll { $0 === t } }
     }
 
     /// Copies between any two places: Mac, server, or one server to another.
@@ -191,9 +216,9 @@ final class AppModel {
             if entries.isEmpty { return }
         }
         let title = entries.count == 1 ? "“\(entries[0].name)”" : "\(entries.count) items"
-        let t = Transfer("\(title) to \(goal.title)", goal.live == nil ? "arrow.down" : "arrow.up")
+        let t = Transfer("\(title) to \(goal.title)", goal.live == nil ? "arrow.down" : "arrow.up", goal.live?.server.kind.tone ?? .teal)
         t.limit = max(fromLive?.server.maxConnections ?? 1, goal.live?.server.maxConnections ?? 1)
-        transfers.insert(t, at: 0)
+        begin(t, in: target)
         let items = entries
         t.task = Task {
             let staging = FileManager.default.temporaryDirectory.appendingPathComponent("connection-\(UUID().uuidString)")
@@ -242,7 +267,7 @@ final class AppModel {
                         try await r.upload(jobs)
                     }
                 }
-                t.done = t.total; t.state = .done; t.connections = 0
+                t.done = t.total; t.state = .done; t.connections = 0; finished(t)
                 t.phase = links == 0 ? "Done" : "Done, \(links) link\(links == 1 ? "" : "s") skipped"
             } catch {
                 let cancelled = (error as? RemoteError)?.reason == .cancelled || error is CancellationError
@@ -270,7 +295,7 @@ final class AppModel {
                 guard await Dialogs.choose("Someone changed this since", "\(e.localizedDescription).\n\nUndoing anyway replaces the newer version. That can itself be undone.", ["Cancel", "Undo Anyway"], critical: true) == 1 else { return }
                 try await attempt(force: true, limit: undoLimit)
             }
-        } catch is TooLargeToUndo { Dialogs.show("Too large to undo safely", "Reversing this would replace more than Rewind keeps for one change. Raise the limit in Settings and try again.") }
+        } catch is TooLargeToUndo { Dialogs.show("Too large to undo safely", "Reversing this would replace more than Rewind keeps for one change. Raise the limit in Preferences and try again.") }
         catch { pane.error = error.localizedDescription }
         if pane.place == spot.place { await pane.reload() }
     }
@@ -302,9 +327,11 @@ final class Pane: Identifiable {
     var selection = Set<String>()
     var isBusy = false
     var error: String?
-    var showsHidden = false
+    var showsHidden = Prefs.bool(Prefs.showsHidden, false)
     /// The point on the timeline being looked at; nil is now.
     var scrub: UUID?
+    private(set) var panel: Panel?
+    var panelHeight: CGFloat = 200
     @ObservationIgnored private let mac = LocalSession()
     @ObservationIgnored private var back: [String] = []
     @ObservationIgnored private var generation = 0
@@ -333,13 +360,20 @@ final class Pane: Identifiable {
     }
     var selected: [RemoteEntry] { scrub == nil ? entries.filter { selection.contains($0.name) } : [] }
 
-    func openMac() { location = .mac; back = []; Task { await go(NSHomeDirectory(), remember: false) } }
+    func toggle(_ p: Panel) { show(panel == p ? nil : p) }
+    func show(_ p: Panel?) {
+        panel = p
+        if p != .rewind { scrub = nil }   // the way back to now is in that panel
+    }
+
+    func openMac() { location = .mac; back = []; Task { await go(Prefs.firstFolder, remember: false) } }
     func open(_ s: Server) async {
         isBusy = true; error = nil
         defer { isBusy = false }
         do {
             guard let l = try await app.connect(s) else { return }
             location = .server(l); back = []; entries = []; scrub = nil; app.active = self
+            app.remember(s, on: self)
             await go(l.home, remember: false)
         } catch { self.error = error.localizedDescription }
     }

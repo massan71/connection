@@ -8,17 +8,22 @@ struct ConnectionApp: App {
 
     var body: some Scene {
         Window("Connection", id: "main") {
-            MainView().environment(app).frame(minWidth: 860, minHeight: 480).onAppear { delegate.app = app }
+            MainView().environment(app).frame(minWidth: 860, minHeight: 600).onAppear { delegate.app = app; app.reopenLast() }
         }
         .defaultSize(width: 1180, height: 720)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Connection…") { app.editing = Server() }.keyboardShortcut("n")
+                Button("New Connection…") { app.editing = Prefs.newServer }.keyboardShortcut("n")
                 Button("Pair a Mac…") { app.isPairing = true }
                 Button("New Folder…") { Task { await app.active.newFolder() } }.keyboardShortcut("n", modifiers: [.command, .shift]).disabled(!app.active.isOpen)
             }
             CommandGroup(replacing: .undoRedo) { UndoButtons(app: app) }
-            CommandGroup(before: .toolbar) { Toggle("Show Bookmark Bar", isOn: $showsBookmarks).keyboardShortcut("b", modifiers: [.command, .shift]) }
+            CommandGroup(before: .toolbar) {
+                Toggle("Show Bookmark Bar", isOn: $showsBookmarks).keyboardShortcut("b", modifiers: [.command, .shift])
+                Divider()
+                ForEach(Panel.allCases) { p in Toggle(p.name, isOn: Binding(get: { app.active.panel == p }, set: { app.active.show($0 ? p : nil) })).keyboardShortcut(p.key, modifiers: [.command, .option]) }
+                Divider()
+            }
             CommandMenu("Go") {
                 Button("Back") { Task { await app.active.goBack() } }.keyboardShortcut("[").disabled(!app.active.canGoBack)
                 Button("Enclosing Folder") { Task { await app.active.go(RemotePath.parent(app.active.path)) } }.keyboardShortcut(.upArrow)
@@ -48,7 +53,7 @@ struct ConnectionApp: App {
 
     final class Delegate: NSObject, NSApplicationDelegate {
         @MainActor var app: AppModel?
-        func applicationDidFinishLaunching(_ n: Notification) { NSApp.setActivationPolicy(.regular); NSApp.activate() }
+        func applicationDidFinishLaunching(_ n: Notification) { NSApp.setActivationPolicy(.regular); Prefs.applyAppearance(); NSApp.activate() }
         func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { (app?.live.isEmpty ?? true) && app?.macs.isReachable != true }
         /// Drives must be ejected before the app that feeds them goes away.
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

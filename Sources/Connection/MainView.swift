@@ -8,27 +8,41 @@ struct MainView: View {
     var body: some View {
         @Bindable var app = app
         VStack(spacing: 0) {
+            IconBar()
             if showsBookmarks, !app.servers.isEmpty { BookmarkBar() }
             HSplitView {
                 PaneView(pane: app.left).frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                 PaneView(pane: app.right).frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
             }
             if app.compares, app.left.isOpen, app.right.isOpen { CompareBar() }
-            if !app.transfers.isEmpty { TransferBar() }
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { app.copy(app.right.selected, from: app.right, to: app.left) } label: { Label("Copy Left", systemImage: "arrow.left") }
-                    .disabled(app.right.selected.isEmpty || !app.left.isOpen).help("Copy the right side’s selection to the left")
-                Button { app.copy(app.left.selected, from: app.left, to: app.right) } label: { Label("Copy Right", systemImage: "arrow.right") }
-                    .disabled(app.left.selected.isEmpty || !app.right.isOpen).help("Copy the left side’s selection to the right")
-                Toggle(isOn: $app.compares) { Label("Compare", systemImage: "square.split.2x1") }.help("Highlight what differs between the two sides")
-                Button { app.editing = Server() } label: { Label("New Connection", systemImage: "plus") }.help("New connection")
-            }
         }
         .sheet(item: $app.editing) { s in if s.kind == .mac { MacEditor(server: s) } else { ServerEditor(server: s) } }
         .sheet(isPresented: $app.isPairing) { PairingSheet() }
         .sheet(item: $app.handingOver) { HandoverSheet(request: $0) }
+    }
+}
+
+/// The main actions, as a row of icons.
+private struct IconBar: View {
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        @Bindable var app = app
+        HStack(spacing: 2) {
+            item("New", "plus.circle", .green, "New connection") { app.editing = Prefs.newServer }
+            item("Pair a Mac", "link.circle", .pink, "Connect two Macs directly") { app.isPairing = true }
+            Divider().frame(height: 36).padding(.horizontal, 6)
+            item("Copy Left", "arrow.left.circle", app.left.tone, "Copy the right side’s selection to the left") { app.copy(app.right.selected, from: app.right, to: app.left) }.disabled(app.right.selected.isEmpty || !app.left.isOpen)
+            item("Copy Right", "arrow.right.circle", app.right.tone, "Copy the left side’s selection to the right") { app.copy(app.left.selected, from: app.left, to: app.right) }.disabled(app.left.selected.isEmpty || !app.right.isOpen)
+            item("Compare", "rectangle.split.2x1", .orange, "Highlight what differs between the two sides", isOn: app.compares) { app.compares.toggle() }
+            Divider().frame(height: 36).padding(.horizontal, 6)
+            item("New Folder", "folder.badge.plus", .blue, "New folder on the \(app.active === app.left ? "left" : "right")") { Task { await app.active.newFolder() } }.disabled(!app.active.isOpen || app.active.scrub != nil)
+            Spacer(minLength: 0)
+            SettingsLink { IconLabel(name: "Preferences", symbol: "gearshape", tone: .gray) }.buttonStyle(.icon()).help("Preferences")
+        }.padding(.horizontal, 10).padding(.vertical, 5).background(.bar)
+        Divider()
+    }
+    private func item(_ name: String, _ symbol: String, _ tone: Tone, _ help: String, isOn: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { IconLabel(name: name, symbol: symbol, tone: tone, isOn: isOn) }.buttonStyle(.icon(isOn: isOn)).help(help).accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
@@ -42,19 +56,19 @@ struct BookmarkBar: View {
                 if app.bookmarks.isEmpty { Text("Right-click a connection to show it here").foregroundStyle(.secondary).padding(.horizontal, 8) }
                 ForEach(app.bookmarks) { s in item(s) }
             }.font(.callout).padding(.horizontal, 8)
-        }.frame(height: 30)
+        }.frame(height: 36)
         Divider()
     }
     private func item(_ s: Server) -> some View {
         let l = app.live[s.id]
         return Button { app.openBookmark(s) } label: {
             HStack(spacing: 5) {
-                Image(systemName: s.kind.symbol).foregroundStyle(.tint)
+                Badge(symbol: s.kind.symbol, tone: s.kind.tone, size: 18)
                 Text(s.title).lineLimit(1).frame(maxWidth: 160).fixedSize()
                 if l != nil { Circle().fill(.green).frame(width: 6, height: 6).accessibilityLabel("Connected") }
-            }.padding(.horizontal, 8).padding(.vertical, 4).contentShape(Rectangle())
+            }
         }
-        .buttonStyle(.accessoryBar).help("Open \(s.title) (\(s.kind.name))")
+        .buttonStyle(BookmarkButton(tone: s.kind.tone, on: l != nil)).help("Open \(s.title) (\(s.kind.name))")
         .contextMenu {
             Button("Open on the Left") { Task { await app.left.open(s) } }.disabled(app.left.isBusy)
             Button("Open on the Right") { Task { await app.right.open(s) } }.disabled(app.right.isBusy)
@@ -69,9 +83,22 @@ struct BookmarkBar: View {
     }
 }
 
+private struct BookmarkButton: ButtonStyle {
+    let tone: Tone, on: Bool
+    func makeBody(configuration c: Configuration) -> some View { Pill(configuration: c, tone: tone, on: on) }
+    private struct Pill: View {
+        let configuration: ButtonStyleConfiguration, tone: Tone, on: Bool
+        @State private var hovers = false
+        var body: some View {
+            configuration.label.padding(.leading, 5).padding(.trailing, 9).frame(height: 26)
+                .background(tone.ink.opacity(configuration.isPressed ? 0.25 : hovers ? 0.17 : on ? 0.12 : 0), in: Capsule()).contentShape(Capsule()).onHover { hovers = $0 }
+        }
+    }
+}
+
 enum Difference {
     case same, onlyHere, different, folder
-    var color: Color { switch self { case .same, .folder: .clear; case .onlyHere: .green; case .different: .orange } }
+    var color: Color { switch self { case .same, .folder: .clear; case .onlyHere: Tone.green.ink; case .different: Tone.orange.ink } }
     var symbol: String? { switch self { case .same, .folder: nil; case .onlyHere: "plus.circle.fill"; case .different: "circle.lefthalf.filled" } }
     var label: String { switch self { case .same: "Same size"; case .folder: "Folder on both sides"; case .onlyHere: "Only on this side"; case .different: "Different size" } }
 }
@@ -95,13 +122,15 @@ private struct CompareBar: View {
         let left = app.differing(in: app.left), right = app.differing(in: app.right)
         Divider()
         HStack {
-            Button { app.copy(right, from: app.right, to: app.left) } label: { Label("Bring \(right.count) here", systemImage: "arrow.left") }.disabled(right.isEmpty)
+            Button { app.copy(right, from: app.right, to: app.left) } label: { Label("Bring \(right.count) here", systemImage: "arrow.left") }.buttonStyle(.filled(app.left.tone)).disabled(right.isEmpty)
             Spacer()
-            Text(left.isEmpty && right.isEmpty ? "Both sides match" : "\(Image(systemName: "plus.circle.fill")) only on one side   \(Image(systemName: "circle.lefthalf.filled")) different size")
-                .foregroundStyle(.secondary).font(.callout)
+            Group {
+                if left.isEmpty && right.isEmpty { Label { Text("Both sides match") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.green.ink) } }
+                else { HStack(spacing: 14) { ForEach([Difference.onlyHere, .different], id: \.self) { d in Label { Text(d == .onlyHere ? "only on one side" : "different size") } icon: { Image(systemName: d.symbol!).foregroundStyle(d.color) } } } }
+            }.foregroundStyle(.secondary).font(.callout)
                 .help("Compares names and sizes in the two folders shown. Folders’ contents and files of equal size aren’t examined further.")
             Spacer()
-            Button { app.copy(left, from: app.left, to: app.right) } label: { Label("Send \(left.count) there", systemImage: "arrow.right") }.disabled(left.isEmpty)
+            Button { app.copy(left, from: app.left, to: app.right) } label: { Label("Send \(left.count) there", systemImage: "arrow.right") }.buttonStyle(.filled(app.right.tone)).disabled(left.isEmpty)
         }.padding(.horizontal, 12).padding(.vertical, 7)
     }
 }
@@ -115,21 +144,21 @@ struct PaneView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PaneHeader(pane: pane)
+            // The side that menus and shortcuts act on has the stronger line.
+            pane.tone.color.opacity(app.active === pane ? 1 : 0.25).frame(height: 3).accessibilityHidden(true)
+            VStack(spacing: 0) { PaneHeader(pane: pane) }.background(LinearGradient(colors: [pane.tone.ink.opacity(0.16), pane.tone.ink.opacity(0.05)], startPoint: .top, endPoint: .bottom))
             Divider()
             if let error = pane.error {
                 HStack(alignment: .top) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.orange.ink)
                     Text(error).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     Button { pane.error = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Dismiss")
                 }.font(.callout).padding(10).background(.orange.opacity(0.1))
             }
-            if pane.isOpen {
-                FileTable(pane: pane)
-                if !pane.timeline.isEmpty || app.history.nextRedo(place: pane.place) != nil { RewindBar(pane: pane) }
-            } else { ServerGrid(pane: pane) }
+            if pane.isOpen { FileTable(pane: pane) } else { ServerGrid(pane: pane) }
+            PanelArea(pane: pane)
         }
-        .overlay { if isTarget { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3).padding(2).allowsHitTesting(false) } }
+        .overlay { if isTarget { RoundedRectangle(cornerRadius: 6).strokeBorder(pane.tone.ink, lineWidth: 3).padding(2).allowsHitTesting(false) } }
         .onDrop(of: [DragItem.type, .fileURL], isTargeted: $isTarget) { drop($0) }
         .simultaneousGesture(TapGesture().onEnded { app.active = pane })
     }
@@ -183,20 +212,21 @@ private struct PaneHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            Badge(symbol: pane.symbol, tone: pane.tone, size: 24)
             Menu {
                 Button("This Mac", systemImage: "laptopcomputer") { pane.openMac() }
                 Button("All Connections", systemImage: "square.grid.2x2") { pane.reset() }
                 Divider()
                 ForEach(app.servers) { s in Button(s.title, systemImage: s.kind.symbol) { Task { await pane.open(s) } } }
             } label: {
-                Label { Text(pane.title).fontWeight(.semibold) } icon: { Image(systemName: pane.live?.server.kind.symbol ?? (pane.isOpen ? "laptopcomputer" : "square.grid.2x2")) }
+                Text(pane.title).font(.headline)
             }.menuStyle(.borderlessButton).fixedSize()
             if let l = pane.live {
                 if l.server.kind == .mac { SecurityBadge(live: l) }
-                if l.isAntiTamper { Image(systemName: "checkmark.seal.fill").foregroundStyle(.green).help("Anti-Tamper: items can’t be changed or deleted, and every one is logged") }
-                else if l.factory.keys != nil { Image(systemName: "lock.fill").foregroundStyle(.green).help("Encrypted on this Mac before upload") }
-                if l.server.proxy != nil { Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(.purple).help("Routed through Tor or a SOCKS proxy") }
-                if l.server.isPlain { Image(systemName: "lock.open").foregroundStyle(.orange).help("This connection isn’t encrypted") }
+                if l.isAntiTamper { Image(systemName: "checkmark.seal.fill").foregroundStyle(Tone.green.ink).help("Anti-Tamper: items can’t be changed or deleted, and every one is logged") }
+                else if l.factory.keys != nil { Image(systemName: "lock.fill").foregroundStyle(Tone.green.ink).help("Encrypted on this Mac before upload") }
+                if l.server.proxy != nil { Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Tone.purple.ink).help("Routed through Tor or a SOCKS proxy") }
+                if l.server.isPlain { Image(systemName: "lock.open").foregroundStyle(Tone.orange.ink).help("This connection isn’t encrypted") }
             }
             Spacer(minLength: 4)
             if pane.isOpen {
@@ -206,7 +236,7 @@ private struct PaneHeader: View {
                 Button { Task { await pane.reload() } } label: { Image(systemName: "arrow.clockwise") }.help("Reload")
                 if let l = pane.live { serverMenu(l) }
             } else if pane.isBusy { ProgressView().controlSize(.small); Text("Connecting…").foregroundStyle(.secondary) }
-        }.buttonStyle(.borderless).padding(.horizontal, 10).frame(height: 36)
+        }.buttonStyle(RoundButton(tone: pane.tone)).padding(.horizontal, 10).frame(height: 40)
         if pane.isOpen { crumbs }
     }
 
@@ -226,7 +256,7 @@ private struct PaneHeader: View {
     private func serverMenu(_ l: LiveServer) -> some View {
         Menu {
             ServerActions(app: app, pane: pane, l: l)
-        } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
+        } label: { Image(systemName: "ellipsis") }.menuStyle(.button).buttonStyle(RoundButton(tone: pane.tone)).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
     }
 }
 
@@ -243,7 +273,7 @@ private struct FileTable: View {
             TableColumn("Name", value: \.sortName) { row in
                 let d = twins.map { app.difference(row.entry, $0) } ?? .same
                 HStack(spacing: 6) {
-                    Image(systemName: row.symbol).foregroundStyle(row.isFolder ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)).frame(width: 18)
+                    FileSymbol(row: row, folder: pane.tone)
                     Text(row.entry.name).lineLimit(1).truncationMode(.middle).italic(row.ghost != .unchanged)
                     if row.ghost == .removedSince { Text("since removed").tag(.red) } else if row.ghost == .differentSince { Text("since changed").tag(.orange) }
                     if let s = d.symbol { Spacer(minLength: 0); Image(systemName: s).foregroundStyle(d.color).help(d.label).accessibilityLabel(d.label) }
@@ -308,9 +338,6 @@ private struct FileTable: View {
         return p
     }
 }
-private extension Text {
-    func tag(_ c: Color) -> some View { font(.caption2).foregroundStyle(c).padding(.horizontal, 5).padding(.vertical, 1).background(c.opacity(0.12), in: Capsule()) }
-}
 extension Pane.Row {
     var isFolder: Bool { entry.kind == .directory }
     var sortName: String { entry.name.lowercased() }
@@ -327,119 +354,21 @@ extension Pane.Row {
             case let t? where t.conforms(to: .audio): "waveform"
             case let t? where t.conforms(to: .archive): "doc.zipper"
             case let t? where t.conforms(to: .text): "doc.text"
+            case let t? where t.conforms(to: .pdf): "doc.richtext"
             default: "doc"
             }
         }
     }
-}
-
-// MARK: Rewind
-
-private struct RewindBar: View {
-    @Environment(AppModel.self) private var app
-    let pane: Pane
-    var body: some View {
-        let changes = Array(pane.timeline.suffix(60)), at = pane.scrub.flatMap { id in changes.firstIndex { $0.id == id } } ?? changes.count
-        Divider()
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Label("Rewind", systemImage: "clock.arrow.circlepath").fontWeight(.medium)
-                if at < changes.count {
-                    Text("Before “\(changes[at].title)”, \(changes[at].date.formatted(.relative(presentation: .named)))").foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Button("Back to Now") { pane.scrub = nil }
-                    Button("Go Back to Here") { Task { await app.rollback(to: changes[at], in: pane) } }.buttonStyle(.borderedProminent).disabled(pane.isBusy)
-                } else {
-                    Text(changes.last.map { "Now · last change: \($0.title)" } ?? "Everything here is undone").foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    if let redo = app.history.nextRedo(place: pane.place) { Button("Redo") { Task { await app.undo(redo, in: pane) } }.disabled(pane.isBusy) }
-                }
-            }.font(.callout).controlSize(.small)
-            GeometryReader { g in
-                let step = g.size.width / CGFloat(max(1, changes.count))
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.quaternary).frame(height: 4)
-                    Capsule().fill(Color.accentColor.opacity(0.6)).frame(width: step * CGFloat(at), height: 4)
-                    ForEach(changes.indices, id: \.self) { i in
-                        Circle().fill(changes[i].irreversible != nil ? Color.red : i < at ? .accentColor : .secondary).frame(width: 7, height: 7)
-                            .offset(x: step * (CGFloat(i) + 0.5) - 3.5).help(changes[i].title + (changes[i].irreversible.map { " (can’t be undone: \($0.lowercased()))" } ?? ""))
-                    }
-                    Circle().fill(.background).stroke(Color.accentColor, lineWidth: 2).frame(width: 14, height: 14).shadow(radius: 1).offset(x: min(max(step * CGFloat(at) - 7, 0), g.size.width - 14))
-                }
-                .frame(maxHeight: .infinity).contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                    let i = min(max(Int((v.location.x / step).rounded()), 0), changes.count), new = i == changes.count ? nil : changes[i].id
-                    if pane.scrub != new { pane.scrub = new; pane.selection = [] }
-                })
-            }.frame(height: 16)
-            .accessibilityElement().accessibilityLabel("Rewind timeline").accessibilityValue(at == changes.count ? "Now" : "Before \(changes[at].title)")
-            .accessibilityAdjustableAction { d in
-                let i = min(max(at + (d == .increment ? 1 : -1), 0), changes.count); pane.scrub = i == changes.count ? nil : changes[i].id
-            }
-        }.padding(.horizontal, 12).padding(.vertical, 8).background(pane.scrub == nil ? Color.clear : Color.accentColor.opacity(0.07))
-    }
-}
-
-// MARK: Transfers and FastAdapt
-
-private struct TransferBar: View {
-    @Environment(AppModel.self) private var app
-    var body: some View {
-        Divider()
-        VStack(spacing: 0) {
-            HStack {
-                Text("Transfers").fontWeight(.medium); Spacer()
-                Button("Clear Finished") { app.transfers.removeAll { $0.state != .running } }.disabled(!app.transfers.contains { $0.state != .running })
-            }.font(.callout).buttonStyle(.borderless).padding(.horizontal, 12).padding(.vertical, 6)
-            ScrollView { LazyVStack(spacing: 0) { ForEach(app.transfers) { TransferRow(t: $0) } } }.frame(height: min(CGFloat(app.transfers.count) * 46, 140))
-        }
-    }
-}
-private struct TransferRow: View {
-    let t: Transfer
-    var body: some View {
-        HStack(spacing: 12) {
-            switch t.state {
-            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
-            case .cancelled: Image(systemName: "minus.circle").foregroundStyle(.secondary)
-            case .running: Image(systemName: t.symbol + ".circle").foregroundStyle(.tint)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(t.title).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if case .failed(let why) = t.state { Text(why).foregroundStyle(.red).lineLimit(1).help(why) }
-                    else { Text(t.state == .running ? "\(t.phase) · \(t.done.formatted(.byteCount(style: .file))) of \(t.total.formatted(.byteCount(style: .file)))" : t.phase).foregroundStyle(.secondary) }
-                }
-                if t.state == .running { ProgressView(value: t.fraction).controlSize(.small) }
-            }
-            if t.state == .running {
-                VStack(alignment: .trailing, spacing: 3) {
-                    HStack(spacing: 3) {
-                        ForEach(0..<min(t.limit, 16), id: \.self) { i in Capsule().fill(i < t.connections ? Color.green : Color.secondary.opacity(0.25)).frame(width: 4, height: 10) }
-                    }.animation(.snappy, value: t.connections)
-                    Text("\(Int64(t.speed).formatted(.byteCount(style: .file)))/s").monospacedDigit().font(.caption).foregroundStyle(.secondary)
-                }.help("FastAdapt: using \(t.connections) of up to \(t.limit) connections").accessibilityElement().accessibilityLabel("FastAdapt, \(t.connections) connections")
-                Spark(values: t.speeds).frame(width: 70, height: 26).accessibilityHidden(true)
-                Button { t.task?.cancel() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary).help("Stop").accessibilityLabel("Stop")
-            }
-        }.font(.callout).padding(.horizontal, 12).frame(height: 46)
-    }
-}
-private struct Spark: View {
-    let values: [Double]
-    var body: some View {
-        Canvas { c, size in
-            guard values.count > 1, let top = values.max(), top > 0 else { return }
-            var p = Path()
-            for (i, v) in values.enumerated() {
-                let q = CGPoint(x: size.width * CGFloat(i) / CGFloat(values.count - 1), y: size.height * (1 - 0.95 * v / top))
-                if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
-            }
-            c.stroke(p, with: .color(.accentColor), lineWidth: 1.5)
-            p.addLine(to: CGPoint(x: size.width, y: size.height)); p.addLine(to: CGPoint(x: 0, y: size.height))
-            c.fill(p, with: .color(.accentColor.opacity(0.15)))
+    var tone: Tone {
+        guard entry.kind == .file else { return .gray }
+        return switch UTType(filenameExtension: (entry.name as NSString).pathExtension) {
+        case let t? where t.conforms(to: .image): .pink
+        case let t? where t.conforms(to: .movie): .purple
+        case let t? where t.conforms(to: .audio): .orange
+        case let t? where t.conforms(to: .archive): .gold
+        case let t? where t.conforms(to: .text): .blue
+        case let t? where t.conforms(to: .pdf): .red
+        default: .gray
         }
     }
 }
@@ -452,41 +381,30 @@ private struct ServerGrid: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
-                tile("This Mac", "Your files", "laptopcomputer") { pane.openMac() }
+                tile("This Mac", "Your files", "laptopcomputer", .teal) { pane.openMac() }
                 ForEach(app.servers) { s in
-                    tile(s.title, s.kind.name + (s.encryption == .off || s.kind == .evidence ? "" : s.encryption == .on ? " · encrypted" : " · Anti-Tamper"), s.kind.symbol, on: app.live[s.id] != nil) { Task { await pane.open(s) } }
-                        .contextMenu {
-                            if s.kind != .evidence { Button("Edit…") { app.editing = s }.disabled(app.live[s.id] != nil && s.kind != .mac) }
-                            if ServerKind.addable.contains(s.kind) { Button("Duplicate") { var c = s; c.id = UUID(); c.name = s.title + " copy"; app.editing = c } }
-                            Button(s.isBookmarked ? "Hide from Bookmark Bar" : "Show in Bookmark Bar") { app.setBookmarked(s, !s.isBookmarked) }
-                            if let l = app.live[s.id] { Button("Disconnect") { Task { await app.disconnect(l) } } }
-                            Divider(); Button(s.kind == .mac ? "Unpair…" : "Remove…", role: .destructive) { app.remove(s) }.disabled(app.live[s.id] != nil)
-                        }
+                    tile(s.title, s.summary, s.kind.symbol, s.kind.tone, on: app.live[s.id] != nil) { Task { await pane.open(s) } }.contextMenu { ServerMenu(app: app, s: s) }
                 }
-                tile("New Connection", "Add a server", "plus") { app.editing = Server() }
-                tile("Pair a Mac", "Connect two Macs directly", "link") { app.isPairing = true }
+                tile("New Connection", "Add a server", "plus", .green) { app.editing = Prefs.newServer }
+                tile("Pair a Mac", "Connect two Macs directly", "link", .pink) { app.isPairing = true }
             }.padding(16).disabled(pane.isBusy)
         }
     }
-    private func tile(_ title: String, _ subtitle: String, _ symbol: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
+    private func tile(_ title: String, _ subtitle: String, _ symbol: String, _ tone: Tone, on: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 26)).foregroundStyle(.tint).frame(height: 32)
-                Text(title).fontWeight(.medium).lineLimit(1)
-                HStack(spacing: 4) { if on { Circle().fill(.green).frame(width: 6, height: 6) }; Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-            }.padding(12).frame(maxWidth: .infinity).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+                Badge(symbol: symbol, tone: tone, size: 44)
+                Text(title).fontWeight(.semibold).lineLimit(1)
+                HStack(spacing: 4) { if on { Circle().fill(.green).frame(width: 6, height: 6).accessibilityLabel("Connected") }; Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }.padding(12)
+        }.buttonStyle(CardButton(tone: tone, radius: 14))
     }
 }
 
 struct LogView: View {
     let live: LiveServer
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(live.log) { l in Text((l.line.outgoing ? "→ " : "← ") + l.line.text).foregroundStyle(l.line.outgoing ? .primary : .secondary).frame(maxWidth: .infinity, alignment: .leading) }
-            }.font(.system(.caption, design: .monospaced)).textSelection(.enabled).padding(10)
-        }.defaultScrollAnchor(.bottom).navigationTitle("Log: \(live.server.title)")
+        LogLines(live: live).navigationTitle("Log: \(live.server.title)")
     }
 }
 

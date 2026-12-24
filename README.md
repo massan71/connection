@@ -23,6 +23,12 @@ Uploads, renames and deletes are recorded on a timeline. Drag it back to see how
 
 ![Looking at a server folder as it was before four files were uploaded](docs/rewind.png)
 
+### Panels on each side
+
+Five panels open under the files on either side, without covering them: Servers, Info, Transfers, Rewind and Activity. Each type of connection has its own color, so it's clear which side is which. Preferences covers light or dark appearance, what opens at launch and how transfers behave.
+
+![The General page of Preferences](docs/preferences.png)
+
 ### FastAdapt
 
 Connection measures throughput while it transfers and adds or removes parallel connections to find what works best for each server. It remembers the result for next time. Where the protocol allows it, large files are split across connections.
@@ -75,7 +81,7 @@ Connection is signed ad hoc and not notarized by Apple. The cask removes the qua
 
 ### Or download it
 
-Get `Connection-1.0.zip` from the [latest release](https://github.com/massan71/connection/releases/latest). It runs on Apple silicon and Intel Macs with macOS 14 or later.
+Get `Connection-1.1.zip` from the [latest release](https://github.com/massan71/connection/releases/latest). It runs on Apple silicon and Intel Macs with macOS 14 or later.
 
 Unzip it and move **Connection** to Applications. A downloaded copy is blocked by macOS the first time. Try to open it once, then go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 
@@ -92,7 +98,7 @@ open build/Connection.app
 
 Add `ARCHS="arm64 x86_64"` before `scripts/package.sh` for a build that runs on both kinds of Mac.
 
-Google Drive, Dropbox, OneDrive, SharePoint and Box only let registered apps in. Register your own app with each service you use, then enter its client ID in **Settings > Cloud Apps**, which also shows the redirect address to use.
+Google Drive, Dropbox, OneDrive, SharePoint and Box only let registered apps in. Register your own app with each service you use, then enter its client ID in **Preferences > Cloud**, which also shows the redirect address to use.
 
 ## Tests
 
@@ -111,7 +117,7 @@ This is an early version. Please keep its limits in mind:
 - The Intel version has only been tested on an Apple silicon Mac, through Rosetta.
 - Mac-to-Mac transfers have been tested between two copies on one Mac and over simulated networks, not between two physical Macs.
 - The encryption and the custody and handover proofs have not been independently reviewed. Have an expert review them before relying on them for casework. A handover proof shows which Macs were involved, not which people.
-- To connect two Macs over the internet, the app asks a public address service (Cloudflare's by default) for your public address. You can change it in Settings.
+- To connect two Macs over the internet, the app asks a public address service (Cloudflare's by default) for your public address. You can change it in Preferences.
 
 ## Layout
 

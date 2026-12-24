@@ -10,7 +10,7 @@ struct SecurityBadge: View {
         TimelineView(.periodic(from: .now, by: 1)) { now in
             let s = live.security, fresh = s.map { now.date.timeIntervalSince($0.lastProof) < 100 } ?? false
             Button { isOpen.toggle() } label: {
-                Label(s == nil ? "Checking" : fresh ? "Verified" : "Not verified", systemImage: fresh ? "checkmark.shield.fill" : "shield").font(.caption).foregroundStyle(fresh ? .green : .orange)
+                Label(s == nil ? "Checking" : fresh ? "Verified" : "Not verified", systemImage: fresh ? "checkmark.shield.fill" : "shield").font(.caption).foregroundStyle((fresh ? Tone.green : .orange).ink)
             }.buttonStyle(.plain).popover(isPresented: $isOpen, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let s {
@@ -28,7 +28,7 @@ struct SecurityBadge: View {
         }.fixedSize().task { if live.security == nil { live.security = live.peer?.status } }
     }
     private func row(_ i: String, _ t: String, _ d: String) -> some View {
-        HStack(alignment: .top) { Image(systemName: i).foregroundStyle(.green).frame(width: 20); VStack(alignment: .leading) { Text(t).fontWeight(.medium); Text(d).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) } }
+        HStack(alignment: .top) { Image(systemName: i).foregroundStyle(Tone.green.ink).frame(width: 20); VStack(alignment: .leading) { Text(t).fontWeight(.medium); Text(d).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) } }
     }
 }
 
@@ -54,20 +54,23 @@ struct PairingSheet: View {
     @State private var work: Task<Void, Never>?
 
     var body: some View {
+        VStack(spacing: 0) { SheetHeader(title: "Pair a Mac", subtitle: "Connect two Macs directly", symbol: "link", tone: .pink); content }
+        .frame(width: 460, height: 460)
+        .task { await listen() }
+        .onChange(of: way) { Task { await listen() } }
+        .onDisappear { question?.reply(false); work?.cancel(); browser?.stop(); let b = box; Task { try? await app.macs.pairable().0.stopPairing(); await b?.close() } }
+    }
+    private var content: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Pair a Mac").font(.title2).fontWeight(.semibold)
             if let q = question { compare(q) } else {
                 Picker("", selection: $way) { Text("On This Network").tag(Way.network); Text("Over the Internet").tag(Way.internet) }.pickerStyle(.segmented).labelsHidden().disabled(waiting != nil)
                 if way == .network { network } else { internet }
             }
-            if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.orange.ink).fixedSize(horizontal: false, vertical: true) }
             Spacer(minLength: 0)
-            HStack { if let waiting, question == nil { ProgressView().controlSize(.small); Text(waiting).foregroundStyle(.secondary) }; Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
+            HStack { if let waiting, question == nil { ProgressView().controlSize(.small); Text(waiting).foregroundStyle(.secondary) }; Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.soft(.gray)) }
         }
-        .padding(20).frame(width: 460, height: 400)
-        .task { await listen() }
-        .onChange(of: way) { Task { await listen() } }
-        .onDisappear { question?.reply(false); work?.cancel(); browser?.stop(); let b = box; Task { try? await app.macs.pairable().0.stopPairing(); await b?.close() } }
+        .padding(20)
     }
 
     private func compare(_ q: Question) -> some View {
@@ -75,14 +78,14 @@ struct PairingSheet: View {
             Text("Do both Macs show the same digits?").font(.headline)
             Text(q.digits).font(.system(size: 38, weight: .semibold, design: .monospaced)).textSelection(.enabled)
             Text("Compare them with the person at “\(q.name)”, in person or on a call. If they differ, someone is in between: cancel.").multilineTextAlignment(.center).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack { Button("They Differ") { answer(q, false) }; Button("They Match") { answer(q, true) }.buttonStyle(.borderedProminent) }
+            HStack { Button("They Differ") { answer(q, false) }.buttonStyle(.soft(.red)); Button("They Match") { answer(q, true) }.buttonStyle(.filled(.green)) }
         }.frame(maxWidth: .infinity).padding(.top, 20)
     }
     private func answer(_ q: Question, _ ok: Bool) { question = nil; waiting = ok ? "Waiting for the other Mac to confirm…" : nil; q.reply(ok) }
 
     @ViewBuilder private var network: some View {
         Text("Open this window on both Macs, then choose the other one here or there.").foregroundStyle(.secondary)
-        List(found) { f in HStack { Label(f.name, systemImage: "desktopcomputer"); Spacer(); Button("Pair") { run { keys, ask in try await PeerHost.pair(with: f, keys: keys, confirm: ask) } }.disabled(waiting != nil) } }
+        List(found) { f in HStack { Label(f.name, systemImage: "desktopcomputer"); Spacer(); Button("Pair") { run { keys, ask in try await PeerHost.pair(with: f, keys: keys, confirm: ask) } }.buttonStyle(.filled(.pink)).controlSize(.small).disabled(waiting != nil) } }
             .overlay { if found.isEmpty { VStack { ProgressView().controlSize(.small); Text("Looking for Macs…").foregroundStyle(.secondary) } } }
     }
     private var places: [Server] { app.servers.filter { ServerKind.addable.contains($0.kind) } }
@@ -98,7 +101,7 @@ struct PairingSheet: View {
                 Text("Send this invitation to the other person. It works once, while this window is open.").foregroundStyle(.secondary)
                 HStack { Text(i.text).font(.system(.body, design: .monospaced)).textSelection(.enabled); Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(i.text, forType: .string) } }
             } else {
-                HStack { Button("Invite") { invite() }; Text("or enter an invitation:").fixedSize().foregroundStyle(.secondary); TextField("XXXX-XXXX-…", text: $typed); Button("Join") { join() }.disabled(PeerInvitation(typed) == nil) }
+                HStack { Button("Invite") { invite() }.buttonStyle(.filled(.pink)); Text("or enter an invitation:").fixedSize().foregroundStyle(.secondary); TextField("XXXX-XXXX-…", text: $typed); Button("Join") { join() }.buttonStyle(.soft(.pink)).disabled(PeerInvitation(typed) == nil) }
                     .disabled(place == nil || waiting != nil)
             }
         }
@@ -153,6 +156,7 @@ struct MacEditor: View {
     @State private var address = ""
     var body: some View {
         VStack(spacing: 0) {
+            SheetHeader(title: server.title, subtitle: "Paired Mac", symbol: "desktopcomputer", tone: .pink)
             Form {
                 Section { TextField("Name", text: $server.name) }
                 if let p = peer {
@@ -176,7 +180,7 @@ struct MacEditor: View {
                 }
             }.formStyle(.grouped)
             Divider()
-            HStack { Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction); Button("Save") { save() }.keyboardShortcut(.defaultAction) }.padding()
+            HStack { Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.soft(.gray)); Button("Save") { save() }.keyboardShortcut(.defaultAction).buttonStyle(.filled(.pink)) }.padding()
         }
         .frame(width: 520, height: 600)
         .onAppear { peer = app.macs.book.find(server.host); meets = peer?.meetingPlace?.server; folder = peer?.meetingPlace?.folder ?? "/"; address = peer?.address ?? "" }
@@ -199,35 +203,12 @@ struct HandoverSheet: View {
     @State private var person = ""
     @State private var note = ""
     var body: some View {
+        SheetHeader(title: "Hand over \(request.items.count == 1 ? "“\(request.items[0].name)”" : "\(request.items.count) items")", subtitle: "To \(request.to.title)", symbol: "signature", tone: .pink)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Hand over \(request.items.count == 1 ? "“\(request.items[0].name)”" : "\(request.items.count) items") to \(request.to.title)").font(.title3).fontWeight(.semibold)
             Text("Every file is fingerprinted, signed with this Mac’s key and sealed so that only \(request.to.title) can open it. The other person signs for it. Both signatures are saved as proof in Evidence, on both Macs.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Form { TextField("Your name", text: $person); TextField("Note", text: $note, prompt: Text("Case number, for example"), axis: .vertical).lineLimit(2...4) }
-            HStack { Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction); Button("Sign and Hand Over") { app.macs.handOver(request, person: person, note: note); dismiss() }.keyboardShortcut(.defaultAction).disabled(person.trimmingCharacters(in: .whitespaces).isEmpty) }
+            HStack { Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.soft(.gray)); Button("Sign and Hand Over") { app.macs.handOver(request, person: person, note: note); dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(.filled(.pink)).disabled(person.trimmingCharacters(in: .whitespaces).isEmpty) }
         }.padding(20).frame(width: 460).onAppear { person = app.macs.person }
-    }
-}
-
-struct MacSettings: View {
-    @Environment(AppModel.self) private var app
-    @AppStorage("addressServer") private var address = MacCenter.addressServer
-    @AppStorage("timestampAuthority") private var authority = ""
-    @State private var fingerprint = ""
-    var body: some View {
-        Form {
-            Section("This Mac") {
-                if !fingerprint.isEmpty { LabeledContent("Fingerprint") { Text(fingerprint).font(.system(.caption, design: .monospaced)).textSelection(.enabled) } } else { Text("Keys are made when you first pair a Mac.").foregroundStyle(.secondary) }
-                if let p = app.macs.problem { Label(p, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-            }
-            Section("Direct links over the internet") {
-                TextField("Address service", text: $address, prompt: Text("None"))
-                Text("Only when connecting over the internet, this service (Cloudflare’s, unless you change it) is asked which public address your router uses. It learns nothing about your files or the other Mac. Your router may also be asked to let the link through. Changes apply when Connection is reopened.").font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Trusted timestamps") {
-                TextField("Timestamp service", text: $authority, prompt: Text("Off"))
-                Text("Has an outside authority confirm when a handover happened, instead of relying on the Macs’ clocks. Only a fingerprint is sent. Enter the address of an RFC 3161 service.").font(.caption).foregroundStyle(.secondary)
-            }
-        }.formStyle(.grouped).onAppear { if !app.macs.peers.isEmpty { fingerprint = (try? app.macs.identity().identity.readableFingerprint) ?? "" } }
     }
 }
 
@@ -257,12 +238,12 @@ private struct ArrivalView: View {
     let manifest: HandoverManifest, peer: Peer, answer: (Bool) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("\(manifest.files.count == 1 ? "An artifact" : "\(manifest.files.count) artifacts") from “\(peer.identity.name)”", systemImage: "checkmark.seal.fill").font(.title3).fontWeight(.semibold)
+            Label("\(manifest.files.count == 1 ? "An artifact" : "\(manifest.files.count) artifacts") from “\(peer.identity.name)”", systemImage: "checkmark.seal.fill").foregroundStyle(Tone.gold.ink).font(.title3).fontWeight(.semibold)
             Text("Handed over by \(manifest.person), \(manifest.sent.formatted(date: .abbreviated, time: .shortened)), \(manifest.files.reduce(0) { $0 + $1.size }.formatted(.byteCount(style: .file))). The signature is that Mac’s, and every file matches its fingerprint.").fixedSize(horizontal: false, vertical: true)
             if !manifest.note.isEmpty { Text("Note: \(manifest.note)").textSelection(.enabled) }
             List(manifest.files, id: \.name) { f in VStack(alignment: .leading) { Text(f.name); Text("SHA-256 \(f.sha256)").font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled) } }.frame(height: 130)
             Text("If you accept, this Mac signs a receipt and stores everything in your evidence folder.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack { Spacer(); Button("Decline") { answer(false) }; Button("Accept and Sign") { answer(true) }.buttonStyle(.borderedProminent) }
+            HStack { Spacer(); Button("Decline") { answer(false) }.buttonStyle(.soft(.red)); Button("Accept and Sign") { answer(true) }.buttonStyle(.filled(.green)) }
         }.padding(20).frame(width: 480)
     }
 }

@@ -13,9 +13,11 @@ struct ServerEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            VStack(spacing: 2) { ForEach([0, 5], id: \.self) { i in HStack(spacing: 2) { ForEach(ServerKind.addable.dropFirst(i).prefix(5)) { kindButton($0) } } } }
+                .padding(.horizontal, 12).padding(.vertical, 6).background(.bar)
+            Divider()
             Form {
                 Section {
-                    Picker("Type", selection: $server.kind) { ForEach(ServerKind.addable) { Label($0.name, systemImage: $0.symbol).tag($0) } }
                     TextField("Name", text: $server.name, prompt: Text(server.title))
                 }
                 Section { address }
@@ -36,7 +38,7 @@ struct ServerEditor: View {
                         TextField("Proxy port", value: Binding(get: { server.proxy?.port ?? 0 }, set: { server.proxy?.port = $0 }), format: .number.grouping(.never))
                         Text("Tor Browser uses port 9150, the tor service 9050. It has to be running when you connect.").font(.caption).foregroundStyle(.secondary)
                     }
-                    if server.isPlain { Label("Without encryption, your password and files can be read on the way.", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange) }
+                    if server.isPlain { Label("Without encryption, your password and files can be read on the way.", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(Tone.orange.ink) }
                 }
                 Section("Speed") {
                     Stepper("FastAdapt: up to \(server.maxConnections) connections", value: $server.maxConnections, in: 1...16)
@@ -45,15 +47,19 @@ struct ServerEditor: View {
             }.formStyle(.grouped)
             Divider()
             HStack {
-                if let problem { Text(problem).foregroundStyle(.red).font(.callout).lineLimit(2) }
+                if let problem { Text(problem).foregroundStyle(Tone.red.ink).font(.callout).lineLimit(2) }
                 Spacer()
-                Button("Cancel") { signIn?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save() }.keyboardShortcut(.defaultAction).disabled(!server.isComplete || !proxyIsValid)
+                Button("Cancel") { signIn?.cancel(); dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.soft(.gray))
+                Button("Save") { save() }.keyboardShortcut(.defaultAction).buttonStyle(.filled(server.kind.tone)).disabled(!server.isComplete || !proxyIsValid)
             }.padding()
         }
-        .frame(width: 500, height: 620)
+        .frame(width: 540, height: 680)
         .onAppear { password = Keychain.get(.password, server.id.uuidString) ?? ""; refresh = Keychain.get(.refresh, server.id.uuidString) }
         .onDisappear { signIn?.cancel() }
+    }
+    private func kindButton(_ k: ServerKind) -> some View {
+        Button { server.kind = k } label: { IconLabel(name: k.name, symbol: k.symbol, tone: k.tone, isOn: server.kind == k).frame(maxWidth: .infinity) }
+            .buttonStyle(.icon(isOn: server.kind == k)).accessibilityAddTraits(server.kind == k ? .isSelected : [])
     }
     private var proxyIsValid: Bool { server.proxy.map { !$0.host.isEmpty && !$0.host.contains(" ") && (1...65_535).contains($0.port) } ?? true }
     private var route: Binding<Route> {
@@ -73,7 +79,7 @@ struct ServerEditor: View {
                 Button("Choose…") {
                     let p = NSOpenPanel(); p.showsHiddenFiles = true; p.directoryURL = URL(fileURLWithPath: NSHomeDirectory() + "/.ssh")
                     if p.runModal() == .OK { server.identityFile = p.url?.path ?? "" }
-                }
+                }.buttonStyle(.soft(server.kind.tone)).controlSize(.small)
             }
             start
         case .ftp:
@@ -107,8 +113,8 @@ struct ServerEditor: View {
         case .googleDrive, .dropbox, .oneDrive, .sharePoint, .box:
             if server.kind == .sharePoint { TextField("Site address", text: $server.host, prompt: Text("https://company.sharepoint.com/sites/Team")) }
             if CloudApps.client(server.kind.cloud!) == nil {
-                Text("\(server.kind.name) needs a client ID before you can sign in. Add it in Settings → Cloud Apps.").foregroundStyle(.secondary)
-                SettingsLink { Text("Open Settings…") }
+                Text("\(server.kind.name) needs a client ID before you can sign in. Add it in Preferences → Cloud.").foregroundStyle(.secondary)
+                SettingsLink { Text("Open Preferences…") }.buttonStyle(.soft(server.kind.tone))
             } else {
                 LabeledContent(refresh == nil ? "Not signed in" : "Signed in") {
                     if signIn != nil { ProgressView().controlSize(.small); Button("Stop") { signIn?.cancel() } }
@@ -139,42 +145,5 @@ struct ServerEditor: View {
         if let old = app.servers.first(where: { $0.id == s.id }), old.host != s.host || old.proxy != s.proxy || old.security != s.security { s.plainAccepted = false; s.learned = nil }
         guard Keychain.set(.password, s.id.uuidString, password), Keychain.set(.refresh, s.id.uuidString, refresh) else { problem = "Couldn’t save the password in your keychain."; return }
         app.save(s); dismiss()
-    }
-}
-
-struct SettingsView: View {
-    @Environment(AppModel.self) private var app
-    @AppStorage("undoLimitMB") private var limit = 500
-    var body: some View {
-        TabView {
-            Form {
-                TextField("Keep up to this many MB per change", value: $limit, format: .number.grouping(.never))
-                Text("Old versions are kept on this Mac for 30 days, up to 5 GB in total. They aren’t encrypted.").font(.caption).foregroundStyle(.secondary)
-                Button("Forget All History…") {
-                    Task { if await Dialogs.choose("Forget all history?", "Rewind won’t be able to undo anything done until now. This can’t be undone.", ["Forget", "Cancel"], critical: true) == 0 { app.history.clear() } }
-                }
-            }.formStyle(.grouped).tabItem { Label("Rewind", systemImage: "clock.arrow.circlepath") }
-            Form {
-                Text("These services only let registered apps in. Create an app with each one you use, set its redirect address to \(OAuthAccount.redirectURI), and paste its client ID here.").font(.callout).foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                CloudAppFields(name: "Google Drive", group: "google", page: "https://console.cloud.google.com/apis/credentials", secret: true)
-                CloudAppFields(name: "Dropbox", group: "dropbox", page: "https://www.dropbox.com/developers/apps", secret: false)
-                CloudAppFields(name: "OneDrive and SharePoint", group: "microsoft", page: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps", secret: false)
-                CloudAppFields(name: "Box", group: "box", page: "https://app.box.com/developers/console", secret: true)
-            }.formStyle(.grouped).tabItem { Label("Cloud Apps", systemImage: "cloud") }
-            MacSettings().tabItem { Label("Macs", systemImage: "desktopcomputer") }
-        }.frame(width: 540, height: 480)
-    }
-}
-private struct CloudAppFields: View {
-    let name: String, group: String, page: String, secret: Bool
-    @State private var id = ""
-    @State private var key = ""
-    var body: some View {
-        Section {
-            TextField("Client ID", text: $id).onChange(of: id) { UserDefaults.standard.set(id.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "client.\(group)") }
-            if secret { SecureField("Client secret", text: $key).onChange(of: key) { Keychain.set(.clientSecret, group, key.trimmingCharacters(in: .whitespacesAndNewlines)) } }
-        } header: { HStack { Text(name); Spacer(); Link("Get one", destination: URL(string: page)!).font(.callout) } }
-        .onAppear { id = UserDefaults.standard.string(forKey: "client.\(group)") ?? ""; if secret { key = Keychain.get(.clientSecret, group) ?? "" } }
     }
 }

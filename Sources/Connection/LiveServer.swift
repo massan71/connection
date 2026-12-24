@@ -101,7 +101,7 @@ final class LiveServer: Identifiable {
         }
         let account: OAuthAccount? = try server.kind.cloud.map { provider in
             guard let client = CloudApps.client(provider) else {
-                throw RemoteError(reason: .login, message: "\(server.kind.name) needs a client ID first. Add it in Settings → Cloud Apps.")
+                throw RemoteError(reason: .login, message: "\(server.kind.name) needs a client ID first. Add it in Preferences → Cloud.")
             }
             guard let token = Keychain.get(.refresh, server.id.uuidString) else {
                 throw RemoteError(reason: .login, message: "Sign in to \(server.kind.name) first: edit this connection and choose Sign In.")

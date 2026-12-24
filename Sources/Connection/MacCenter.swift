@@ -225,8 +225,8 @@ final class MacCenter {
     func handOver(_ r: HandoverRequest, person: String, note: String) {
         guard let session = r.from.session, let peer = book.find(r.to.host) else { return }
         UserDefaults.standard.set(person, forKey: "person")
-        let title = r.items.count == 1 ? "“\(r.items[0].name)”" : "\(r.items.count) items", t = Transfer("Hand over \(title) to \(r.to.title)", "signature")
-        app.transfers.insert(t, at: 0)
+        let title = r.items.count == 1 ? "“\(r.items[0].name)”" : "\(r.items.count) items", t = Transfer("Hand over \(title) to \(r.to.title)", "signature", .pink)
+        app.begin(t, in: r.from)
         let from = r.from.path, live = r.from.live
         t.task = Task {
             let staging = FileManager.default.temporaryDirectory.appendingPathComponent("connection-\(UUID().uuidString)")
@@ -263,7 +263,7 @@ final class MacCenter {
                 try await a.record(.handedOver, place, sha256: proof.confirmation?.manifestSHA256, note: "Handover \(m.id)")
                 try await keep(proof, in: place, a)
                 showEvidence()
-                t.state = .done; t.phase = "Received and signed. Proof saved in Evidence"
+                t.state = .done; t.phase = "Received and signed. Proof saved in Evidence"; app.finished(t)
             } catch {
                 let c = (error as? RemoteError)?.reason == .cancelled || error is CancellationError
                 t.state = c ? .cancelled : .failed(error.localizedDescription); t.phase = c ? "Cancelled" : "Failed"
