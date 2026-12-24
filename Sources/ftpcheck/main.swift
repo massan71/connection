@@ -173,6 +173,7 @@ do {
         let session = SFTPSession(endpoint, answer: { q in asked.add(q); return q.contains("yes/no") ? "yes" : nil })
         try await exercise(session, base: args[4])
         try await exerciseUndo(session, base: args[4])
+        try await exerciseFeatures({ SFTPSession(endpoint, answer: { _ in nil }) }, base: args[4])
         try expect(asked.count == 1, "asked once about the host key")
         var wrong = endpoint; wrong.identityFile = "/nonexistent"
         try await expectError(.login, "wrong key") { _ = try await SFTPSession(wrong, answer: { _ in nil }).connect() }
@@ -195,6 +196,7 @@ do {
         try await exercise(session, base: nil)
         let undo = FTPSession(endpoint)
         try await exerciseUndo(undo, base: nil)
+        if mode != "implicit" { let e = endpoint; try await exerciseFeatures({ FTPSession(e) }, base: try await undo.connect()) }
         try expect(!log.contains("s3cret") && log.contains("PASS •"), "password is hidden in the log")
         let lines = log.components(separatedBy: "\n")
         let logins = lines.indices.filter { lines[$0].hasPrefix("PASS •") }
@@ -219,6 +221,7 @@ do {
             try expect(try await session.list("/").map(\.name) == ["box"], "lists buckets")
             try await exercise(session, base: "/box")
             try await exerciseUndo(session, base: "/box")
+            try await exerciseLinks(session, base: "/box", expires: true)
             try await expectError(.refused, "bucket deletion") {
                 try await session.delete(RemoteEntry(name: "box", kind: .directory), in: "/")
             }
@@ -235,6 +238,7 @@ do {
         for small in [false, true] {
             print("  -- Dropbox, \(small ? "chunked" : "single") upload")
             try await exercise(DropboxSession(account(.dropbox), api: base + "/dbx", content: base + "/dbx", chunk: small ? 1_000_000 : 32 << 20), base: nil)
+            try await exerciseLinks(DropboxSession(account(.dropbox), api: base + "/dbx", content: base + "/dbx"), base: "/", expires: false)
             print("  -- OneDrive, \(small ? "chunked" : "single") upload")
             try await exercise(OneDriveSession(account(.oneDrive), drive: base + "/od", chunk: small ? 327_680 : 32 * 327_680), base: nil)
         }
@@ -281,12 +285,14 @@ do {
         defer { try? FileManager.default.removeItem(at: dir) }
         try await exercise(LocalSession(useTrash: false), base: dir.path)
         try await exerciseUndo(LocalSession(useTrash: false), base: dir.path)
+        try await exerciseFeatures({ LocalSession(useTrash: false) }, base: dir.path)
     case "webdav":   // port
         let url = URL(string: "http://127.0.0.1:\(args[1])/remote.php/my%20files/")!
         try await expectError(.login, "wrong password") { _ = try await WebDAVSession(WebDAVEndpoint(url: url, user: "tester", password: "no")).connect() }
         let session = WebDAVSession(WebDAVEndpoint(url: url, user: "tester", password: "s3cret pä:ss@"))
         try await exercise(session, base: nil)
         try await exerciseUndo(session, base: nil)
+        try await exerciseFeatures({ WebDAVSession(WebDAVEndpoint(url: url, user: "tester", password: "s3cret pä:ss@")) }, base: "/")
     case "azure":   // port
         let url = URL(string: "http://127.0.0.1:\(args[1])")!, key = Data("azure test key".utf8).base64EncodedString()
         try await expectError(.login, "wrong key") { _ = try await AzureSession(AzureEndpoint(account: "acct", key: "bm8=", url: url)).connect() }
@@ -294,6 +300,7 @@ do {
         try expect(try await session.list("/").map(\.name) == ["box"], "lists containers")
         try await exercise(session, base: "/box")
         try await exerciseUndo(session, base: "/box")
+        try await exerciseLinks(session, base: "/box", expires: true)
         // A large file through FastAdapt, in pieces
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmp); try? FileManager.default.removeItem(at: tmp.appendingPathExtension("2")) }

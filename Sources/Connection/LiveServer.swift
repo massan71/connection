@@ -126,10 +126,7 @@ final class LiveServer: Identifiable {
             guard let keys = try await unlock(server, raw) else { return nil }
             factory.keys = keys
             if keys.isAntiTamper {
-                let memory = "custody." + server.place
-                factory.custody = CustodyLog(keys: keys, person: server.person, remembered: Set(UserDefaults.standard.stringArray(forKey: memory) ?? [])) {
-                    UserDefaults.standard.set(Array($0), forKey: memory)
-                }
+                factory.custody = custody(server, keys)
             } else if server.encryption == .antiTamper {
                 throw RemoteError(reason: .refused, message: "This folder is encrypted, but without Anti-Tamper. Choose “Encrypted” for it, or pick another folder.")
             }
@@ -142,7 +139,7 @@ final class LiveServer: Identifiable {
     }
 
     /// For meeting places: opens a server without asking anything.
-    static func quiet(_ server: Server) throws -> SessionFactory {
+    static func quiet(_ server: Server, asks: Bool = true) throws -> SessionFactory {
         let account: OAuthAccount? = try server.kind.cloud.map { p in
             guard let c = CloudApps.client(p), let t = Keychain.get(.refresh, server.id.uuidString) else { throw RemoteError(reason: .login, message: "Sign in to “\(server.title)” first.") }
             let key = server.id.uuidString
@@ -150,8 +147,32 @@ final class LiveServer: Identifiable {
         }
         let password = Keychain.get(.password, server.id.uuidString)
         if server.isPlain, !server.plainAccepted, server.proxy == nil { throw RemoteError(reason: .refused, message: "Connect to “\(server.title)” once, to decide about its unencrypted connection.") }
-        return SessionFactory(server: server, password: password ?? "", account: account, questions: SSHQuestions(server: server.title, saved: password, usesKey: !server.identityFile.isEmpty), log: { _ in })
+        return SessionFactory(server: server, password: password ?? "", account: account, questions: SSHQuestions(server: server.title, saved: password, usesKey: !server.identityFile.isEmpty, asks: asks), log: { _ in })
     }
+
+    /// For Watchtower and Live Folders: connects with what's saved, and fails rather than asking.
+    static func background(_ server: Server, app: AppModel) async throws -> LiveServer {
+        var factory = try quiet(server, asks: false)
+        if server.kind.cloud == nil, server.kind != .sftp, Keychain.get(.password, server.id.uuidString) == nil, !(server.kind == .ftp && server.user.isEmpty) {
+            throw RemoteError(reason: .login, message: "Its password isn’t saved. Connect to “\(server.title)”, or save the password in its settings.")
+        }
+        if server.encryption != .off {
+            guard let saved = Keychain.get(.vault, server.id.uuidString) else { throw RemoteError(reason: .login, message: "Its encrypted folder is locked. Connect to “\(server.title)” to unlock it.") }
+            let raw = factory.raw()
+            _ = try await raw.connect()
+            defer { raw.cancel() }
+            let keys = try await EncryptedSession.unlock(on: raw, base: server.encryptedFolder, secret: saved)
+            factory.keys = keys
+            if keys.isAntiTamper { factory.custody = custody(server, keys) }
+        }
+        let session = factory.make(), home = try await session.connect(), id = server.id
+        return LiveServer(server, factory, session, home, LogSink()) { n in Task { @MainActor in app.learned(n, for: id) } }
+    }
+    private static func custody(_ server: Server, _ keys: VaultKeys) -> CustodyLog {
+        let memory = "custody." + server.place
+        return CustodyLog(keys: keys, person: server.person, remembered: Set(UserDefaults.standard.stringArray(forKey: memory) ?? [])) { UserDefaults.standard.set(Array($0), forKey: memory) }
+    }
+
 
     private static func unlock(_ server: Server, _ raw: RemoteSession) async throws -> VaultKeys? {
         let folder = server.encryptedFolder

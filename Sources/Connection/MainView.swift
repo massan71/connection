@@ -17,6 +17,7 @@ struct MainView: View {
             if app.compares, app.left.isOpen, app.right.isOpen { CompareBar() }
         }
         .sheet(item: $app.editing) { s in if s.kind == .mac { MacEditor(server: s) } else { ServerEditor(server: s) } }
+        .sheet(item: $app.sheet) { AppSheetView(sheet: $0) }
         .sheet(isPresented: $app.isPairing) { PairingSheet() }
         .sheet(item: $app.handingOver) { HandoverSheet(request: $0) }
     }
@@ -36,6 +37,8 @@ private struct IconBar: View {
             item("Compare", "rectangle.split.2x1", .orange, "Highlight what differs between the two sides", isOn: app.compares) { app.compares.toggle() }
             Divider().frame(height: 36).padding(.horizontal, 6)
             item("New Folder", "folder.badge.plus", .blue, "New folder on the \(app.active === app.left ? "left" : "right")") { Task { await app.active.newFolder() } }.disabled(!app.active.isOpen || app.active.scrub != nil)
+            item("Publish", "paperplane", .pink, "Put a whole folder online at once") { app.sheet = .publish }.disabled(app.publishable == nil)
+            item("Search", "magnifyingglass.circle", .violet, "Find files on every connected server") { app.sheet = .search }
             Spacer(minLength: 0)
             SettingsLink { IconLabel(name: "Preferences", symbol: "gearshape", tone: .gray) }.buttonStyle(.icon()).help("Preferences")
         }.padding(.horizontal, 10).padding(.vertical, 5).background(.bar)
@@ -154,6 +157,9 @@ struct PaneView: View {
                     Text(error).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     Button { pane.error = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Dismiss")
                 }.font(.callout).padding(10).background(.orange.opacity(0.1))
+            }
+            if let n = pane.notice {
+                HStack(alignment: .top) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.green.ink); Text(n).frame(maxWidth: .infinity, alignment: .leading) }.font(.callout).padding(10).background(Tone.green.ink.opacity(0.1))
             }
             if pane.isOpen { FileTable(pane: pane) } else { ServerGrid(pane: pane) }
             PanelArea(pane: pane)
@@ -293,6 +299,15 @@ private struct FileTable: View {
                 Button("Copy to \(app.other(pane).title)") { app.copy(chosen, from: pane, to: app.other(pane)) }.disabled(!app.other(pane).isOpen)
                 let macs = app.servers.filter { $0.kind == .mac }
                 if !macs.isEmpty { Menu("Hand Over to") { ForEach(macs) { m in Button("\(m.title)…") { app.handingOver = HandoverRequest(items: chosen, from: pane, to: m) } } } }
+                if let l = pane.live, !guarded, chosen.count == 1, chosen[0].kind == .file {
+                    Button("Edit") { Task { await app.auto.edit(chosen[0], in: pane) } }
+                    if let s = l.session as? LinkingSession {
+                        switch s.linkTimes {
+                        case .fixed(let n): Button("Copy Link for \(n / 3_600) Hours") { Task { await pane.copyLink(chosen[0], seconds: n) } }
+                        case .upTo(let most): Menu("Copy Link That Works for") { ForEach([(3_600, "1 Hour"), (86_400, "1 Day"), (604_800, "7 Days"), (2_592_000, "30 Days")].filter { $0.0 <= most }, id: \.0) { n, name in Button(name) { Task { await pane.copyLink(chosen[0], seconds: n) } } } }
+                        }
+                    }
+                }
                 if !guarded {
                     if chosen.count == 1 { Button("Rename…") { Task { await pane.rename(chosen[0]) } } }
                     Button("Delete…", role: .destructive) { Task { await pane.delete(chosen) } }
@@ -419,6 +434,8 @@ struct ServerActions: View {
             }
             ForEach(l.mounts.keys.sorted(), id: \.self) { f in Button("Eject “\(f)”", systemImage: "eject") { attempt { try await l.eject(f) } } }
         }
+        if l.server.canWatch { Button("Watch This Folder…", systemImage: "eye") { app.sheet = .watch(l, pane.path) } }
+        if l.server.canSync { Button("Make a Live Folder…", systemImage: "arrow.triangle.2.circlepath") { app.sheet = .liveFolder(l, pane.path) } }
         if l.server.kind == .sftp { Button("Open Terminal", systemImage: "terminal") { openWindow(value: l.server.id) } }
         if let a = l.antiTamper {
             Button("Check All Items…", systemImage: "checkmark.seal") { attempt { try await check(a) } }

@@ -1,6 +1,6 @@
 import Foundation
 
-public final class DropboxSession: RemoteSession, @unchecked Sendable {
+public final class DropboxSession: LinkingSession, @unchecked Sendable {
     private let cloud: CloudClient
     private let api: String, content: String
     private let chunk: Int
@@ -72,6 +72,13 @@ public final class DropboxSession: RemoteSession, @unchecked Sendable {
             _ = try await post("files/upload_session/append_v2", ["cursor": cursor], data, offset)
             offset += Int64(data.count)
         }
+    }
+
+    /// Dropbox's temporary links always last four hours.
+    public let linkTimes = LinkTimes.fixed(4 * 3_600)
+    public func link(_ path: String, seconds: Int) async throws -> URL {
+        guard let url = (try await call("files/get_temporary_link", ["path": path])["link"] as? String).flatMap(URL.init(string:)) else { throw CloudClient.unexpected }
+        return url
     }
 
     private func call(_ route: String, _ body: [String: Any]) async throws -> [String: Any] {

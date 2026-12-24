@@ -14,6 +14,7 @@ tree = {"/dbx": {}, "/od": {}}      # path -> None (folder) or bytes
 sessions, tokens, count = {}, {"n": 0, "refresh": "r0", "valid": None}, itertools.count(1)
 gfiles = {"root": dict(name="", mimeType="application/vnd.google-apps.folder", parents=[], data=None)}
 bfiles = {}
+links = {}
 G = "application/vnd.google-apps."
 
 hurt = set()
@@ -39,6 +40,7 @@ class API(BaseHTTPRequestHandler):
         self.body = damage(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
         path, _, query = self.path.partition("?"); self.q = dict(parse_qsl(query, True))
         self.path_ = unquote(path); auth = self.headers.get("Authorization")
+        if path.startswith("/dbx-link/"): return self.reply(400 if auth else 200, links[path[10:]])
         if path == "/token": return self.token(dict(parse_qsl(self.body.decode(), True)))
         if path.startswith("/od-upload/") or path.startswith("/blob/"):
             if auth: return self.reply(400, {"error": {"message": "token leaked to upload link"}})
@@ -72,6 +74,9 @@ class API(BaseHTTPRequestHandler):
             else: n = 0
             if p and p not in t: return bad("path/not_found/..")
             k = self.kids(t, p); return self.reply(200, {"entries": [ent(x) for x in k[n:n + 2]], "has_more": len(k) > n + 2, "cursor": json.dumps([p, n + 2])})
+        if r == "/files/get_temporary_link":
+            if t.get(p) is None: return bad("path/not_found/..")
+            links[f"l{len(links)}"] = t[p]; return self.reply(200, {"metadata": ent(p), "link": f"{BASE}/dbx-link/l{len(links) - 1}"})
         if r == "/files/create_folder_v2":
             if p in t: return bad("path/conflict/folder/")
             t[p] = None; return self.reply(200, {})

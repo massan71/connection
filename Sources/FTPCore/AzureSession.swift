@@ -15,7 +15,7 @@ public struct AzureEndpoint: Sendable {
 
 /// Azure Blob Storage. Paths are "/container/blob"; a folder is a name prefix,
 /// plus an empty marker blob for folders created on purpose.
-public final class AzureSession: SegmentedSession, @unchecked Sendable {
+public final class AzureSession: SegmentedSession, LinkingSession, @unchecked Sendable {
     private let endpoint: AzureEndpoint
     private let key: SymmetricKey?
     private let http: HTTPClient
@@ -136,6 +136,20 @@ public final class AzureSession: SegmentedSession, @unchecked Sendable {
     }
     /// Azure throws away unfinished pieces by itself after a week.
     public func abortSegments(_ path: String, token: String) async {}
+
+    // MARK: Links
+
+    public let linkTimes = LinkTimes.upTo(30 * 86_400)
+    public func link(_ path: String, seconds: Int) async throws -> URL {
+        try requireBlob(path, "Only files can have a link.")
+        guard let key else { throw RemoteError(reason: .login, message: "That isn’t a valid access key.") }
+        let until = Date().addingTimeInterval(TimeInterval(seconds)).formatted(.iso8601), version = "2021-12-02"
+        let secure = endpoint.url.scheme == "https" ? "https" : "https,http"
+        // Reading this one blob, until then. The empty lines are options that aren't used.
+        let text = ["r", "", until, "/blob/\(endpoint.account)\(path)", "", "", secure, version, "b", "", "", "", "", "", "", ""].joined(separator: "\n")
+        let signature = Data(HMAC<SHA256>.authenticationCode(for: Data(text.utf8), using: key)).base64EncodedString()
+        return address(path, [("sv", version), ("sr", "b"), ("sp", "r"), ("se", until), ("spr", secure), ("sig", signature)])
+    }
 
     // MARK: Helpers
 

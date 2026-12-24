@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// One user action (an upload, a delete, a sync…) and what it takes to reverse it.
@@ -33,6 +34,11 @@ public struct Change: Codable, Identifiable, Sendable {
     /// How files that older changes made looked just before this change touched them, and after it renamed them.
     /// Undoing gives files new dates; with these, the older changes still recognise their own files.
     var before: [String: Mark]?, after: [String: Mark]?
+    /// What else this change did, that undoing it doesn't need. Watchtower uses it to tell your changes from anyone else's.
+    var also: [Step]?
+    var finished: Date?
+    /// What was uploaded, by fingerprint; only kept for places that are watched.
+    var prints: [String: String]?
     public var canUndo: Bool { !undone && irreversible == nil && !steps.isEmpty }
 }
 
@@ -42,6 +48,9 @@ public final class History: @unchecked Sendable {
     private let lock = NSLock()
     private var changes: [Change] = []
     public var onChange: (@Sendable () -> Void)?
+    /// Places where Watchtower needs to know exactly what you uploaded.
+    public var watched: Set<String> { get { lock.withLock { watchedPlaces } } set { lock.withLock { watchedPlaces = newValue } } }
+    private var watchedPlaces = Set<String>()
 
     public init(folder: URL) throws {
         self.folder = folder
@@ -177,6 +186,8 @@ public final class Recorder: @unchecked Sendable {
         if limit == nil { change.irreversible = "No old version was kept" }
     }
     public var id: UUID { change.id }
+    func prints(_ all: [String: String]) { change.prints = (change.prints ?? [:]).merging(all) { $1 } }
+    func also(_ step: Change.Step) { change.also = (change.also ?? []) + [step] }
 
     private func entries(_ directory: String) async throws -> [RemoteEntry] {
         if let known = listings[directory] { return known }
@@ -227,7 +238,7 @@ public final class Recorder: @unchecked Sendable {
                 steps.append(.created(path: job.remote, folder: false, mark: nil)); continue
             }
             guard old.kind != .directory else { throw RemoteError(reason: .refused, message: "“\(old.name)” is a folder there, not a file.") }
-            guard limit != nil else { continue }
+            guard limit != nil else { also(.replaced(path: job.remote, backup: "", mark: nil)); continue }
             if marked.contains(job.remote), change.before?[job.remote] == nil { change.before = change.before ?? [:]; change.before?[job.remote] = .init(old) }
             let name = newBackupName()
             bytes += old.size ?? 0
@@ -237,6 +248,11 @@ public final class Recorder: @unchecked Sendable {
         if let limit, bytes > limit { throw TooLargeToUndo(bytes: bytes) }
         if !backups.isEmpty { try await move(backups) }
         saved = bytes
+        if history.watched.contains(change.place) {
+            var all: [String: String] = [:]
+            for job in jobs { all[job.remote] = Checksum.hex(try Checksum.hash(job.local, SHA256())) }
+            prints(all)
+        }
         // From here on a failure may leave a mix of old and new files; the recorded steps cover both.
         change.steps += steps
         try history.save(change)
@@ -273,12 +289,14 @@ public final class Recorder: @unchecked Sendable {
     public func delete(_ entry: RemoteEntry, in directory: String) async throws {
         let path = RemotePath.join(directory, entry.name)
         guard limit != nil else {
+            also(.deleted(path: path, folder: entry.kind == .directory, backup: ""))
             try history.save(change)
             try await session.delete(entry, in: directory)
             return note(path, nil)
         }
         if entry.kind == .symlink {
             change.lostLinks += 1
+            also(.deleted(path: path, folder: false, backup: ""))
             try history.save(change)
             try await session.delete(entry, in: directory)
             return note(path, nil)
@@ -304,16 +322,19 @@ public final class Recorder: @unchecked Sendable {
     @discardableResult
     public func finish() async throws -> Change {
         listings = [:]
-        for i in change.steps.indices {
-            switch change.steps[i] {
-            case .created(let path, false, _): change.steps[i] = .created(path: path, folder: false, mark: await mark(path))
-            case .replaced(let path, let backup, _): change.steps[i] = .replaced(path: path, backup: backup, mark: await mark(path))
-            default: break
-            }
-        }
+        for i in change.steps.indices { change.steps[i] = await marked(change.steps[i]) }
+        if let more = change.also { change.also = []; for step in more { change.also?.append(await marked(step)) } }
         for p in (change.after ?? [:]).keys { change.after?[p] = await mark(p) }
+        change.finished = Date()
         if change.steps.isEmpty && change.irreversible == nil && change.lostLinks == 0 { history.discard(change.id) } else { try history.save(change) }
         return change
+    }
+    private func marked(_ step: Change.Step) async -> Change.Step {
+        switch step {
+        case .created(let path, false, _): .created(path: path, folder: false, mark: await mark(path))
+        case .replaced(let path, let backup, _): .replaced(path: path, backup: backup, mark: await mark(path))
+        default: step
+        }
     }
     private func mark(_ path: String) async -> Change.Mark? {
         (try? await entry(path)).flatMap { $0 }.map { Change.Mark($0) }
@@ -436,7 +457,7 @@ public final class Recorder: @unchecked Sendable {
             guard let mark, let e else { return mark == nil && e == nil }
             return mark.matches(.init(e))
         }
-        var found: [String] = []
+        var found: [String] = [], vacated = Set<String>()   // names that an earlier step of this undo frees again
         for step in steps {
             switch step {
             case .created(let path, false, let mark), .replaced(let path, _, let mark):
@@ -445,7 +466,8 @@ public final class Recorder: @unchecked Sendable {
                 if !same(mark, e) { found.append(path) }
             case .deleted(let path, _, _): if await now(path) != nil { found.append(path) }
             case .renamed(let from, let to):
-                if await now(to) == nil { found.append(to) } else if await now(from) != nil, from.lowercased() != to.lowercased() { found.append(from) }
+                if await now(to) == nil { found.append(to) } else if await now(from) != nil, from.lowercased() != to.lowercased(), !vacated.contains(from) { found.append(from) }
+                vacated.insert(to)
             default: break
             }
         }

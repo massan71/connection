@@ -1,5 +1,5 @@
 """In-memory Azure Blob Storage for tests only; checks every signature with its own code. usage: test_azure_server.py PORT"""
-import base64, hashlib, hmac, sys, time
+import base64, calendar, hashlib, hmac, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, unquote, urlparse
 from xml.sax.saxutils import escape
@@ -26,6 +26,10 @@ class Azure(BaseHTTPRequestHandler):
         if self.command != "HEAD": self.wfile.write(body)
     def error(self, code, name): self.reply(code, f"<?xml version='1.0'?><Error><Code>{name}</Code><Message>{name} happened\nRequestId:1</Message></Error>")
     def good(self, path, q):
+        if "sig" in q:   # a link to one blob
+            if self.command != "GET" or q["sp"] != "r" or q["sr"] != "b" or time.time() > calendar.timegm(time.strptime(q["se"], "%Y-%m-%dT%H:%M:%SZ")): return False
+            s = "\n".join([q["sp"], q.get("st", ""), q["se"], "/blob/acct" + unquote(path), "", "", q["spr"], q["sv"], q["sr"]] + [""] * 7)
+            return q["sig"] == base64.b64encode(hmac.new(KEY, s.encode(), hashlib.sha256).digest()).decode()
         h = self.headers; n = h.get("Content-Length", ""); n = "" if n == "0" else n
         s = "\n".join([self.command, "", "", n, h.get("Content-MD5", ""), h.get("Content-Type", ""), "", "", "", "", "", h.get("Range", "")]) + "\n"
         s += "".join(f"{k}:{v}\n" for k, v in sorted((k.lower(), v.strip()) for k, v in h.items() if k.lower().startswith("x-ms-")))

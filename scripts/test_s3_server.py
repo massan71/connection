@@ -1,5 +1,5 @@
 """In-memory S3 for tests only. Checks every signature with its own SigV4 code. usage: test_s3_server.py PORT"""
-import base64, hashlib, hmac, sys, time
+import base64, calendar, hashlib, hmac, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, quote, quote_plus, unquote
 from xml.sax.saxutils import escape
@@ -28,6 +28,14 @@ class S3(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
     def error(self, code, name): self.reply(code, f"<?xml version='1.0'?><Error><Code>{name}</Code><Message>{name} happened</Message></Error>")
     def good(self, path, query):
+        q = dict(parse_qsl(query, True))
+        if "X-Amz-Signature" in q:   # a link: signed in the address, only for reading, only for a while
+            if self.command != "GET" or q["X-Amz-SignedHeaders"] != "host" or not 1 <= int(q["X-Amz-Expires"]) <= 604800: return False
+            if time.time() > calendar.timegm(time.strptime(q["X-Amz-Date"], "%Y%m%dT%H%M%SZ")) + int(q["X-Amz-Expires"]): return False
+            ak, day, region, svc, _ = q["X-Amz-Credential"].split("/"); sig = q.pop("X-Amz-Signature")
+            c = "\n".join(["GET", quote(unquote(path), safe="/-_.~"), "&".join(sorted(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in q.items())), f"host:{self.headers['host']}\n", "host", "UNSIGNED-PAYLOAD"])
+            s = "\n".join(["AWS4-HMAC-SHA256", q["X-Amz-Date"], f"{day}/{region}/{svc}/aws4_request", hashlib.sha256(c.encode()).hexdigest()])
+            return hmac.compare_digest(H(H(H(H(H(("AWS4" + SECRET).encode(), day), region), svc), "aws4_request"), s).hex(), sig)
         a = dict(p.strip().split("=", 1) for p in self.headers["Authorization"].removeprefix("AWS4-HMAC-SHA256 ").split(","))
         ak, day, region, svc, _ = a["Credential"].split("/"); names = a["SignedHeaders"].split(";")
         if any(h.lower().startswith("x-amz-") and h.lower() not in names for h in self.headers): return False

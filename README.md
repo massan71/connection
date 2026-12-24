@@ -23,9 +23,33 @@ Uploads, renames and deletes are recorded on a timeline. Drag it back to see how
 
 ![Looking at a server folder as it was before four files were uploaded](docs/rewind.png)
 
+### Edit in place
+
+Double-click a file on a server to open it in an app on your Mac. Each time you save, it's sent back, and Rewind keeps the version before. If someone else changed the file in the meantime, Connection asks before replacing theirs. Text and code open in the editor chosen in Preferences.
+
+### Watchtower
+
+Watches a folder on a server. Connection takes a SHA-256 fingerprint of every file, checks again on a schedule, and tells you exactly what was added, changed or removed that wasn't done from this app. By default every file is read each time, which also finds changes that keep a file's size and date, but downloads the whole folder for every check. Checks only happen while Connection is running.
+
+### Safe Publish
+
+Uploads a whole folder out of sight, reads it back, then puts it in place of the live one with two renames, so visitors never see a half-uploaded site. The old version stays on the server under a hidden name, and undoing the change in Rewind brings it back. Works over SFTP, FTP and WebDAV.
+
+### Live Folder
+
+Keeps a folder on your Mac and one on a server the same, in both directions, while Connection is running. If a file was changed on both sides, you choose which to keep. If many files disappear at once, it asks before deleting them on the other side.
+
+### Links that expire
+
+Right-click a file on S3, Azure or Dropbox to copy a link that stops working by itself: after an hour, a day, 7 days or (Azure) 30 days. Dropbox links always last 4 hours. Until then, anyone with the link can download the file.
+
+### Search and the menu bar
+
+**Edit > Search Servers** finds files by name on all connected servers at once. An optional menu bar icon sends whatever you drop on it to a folder you choose, even with the window closed.
+
 ### Panels on each side
 
-Five panels open under the files on either side, without covering them: Servers, Info, Transfers, Rewind and Activity. Each type of connection has its own color, so it's clear which side is which. Preferences covers light or dark appearance, what opens at launch and how transfers behave.
+Six panels open under the files on either side, without covering them: Servers, Info, Transfers, Live, Rewind and Activity. Live lists the files being edited, Live Folders and watched folders. Each type of connection has its own color, so it's clear which side is which. Preferences covers light or dark appearance, what opens at launch and how transfers behave.
 
 ![The General page of Preferences](docs/preferences.png)
 
@@ -81,7 +105,7 @@ Connection is signed ad hoc and not notarized by Apple. The cask removes the qua
 
 ### Or download it
 
-Get `Connection-1.1.zip` from the [latest release](https://github.com/massan71/connection/releases/latest). It runs on Apple silicon and Intel Macs with macOS 14 or later.
+Get `Connection-1.2.zip` from the [latest release](https://github.com/massan71/connection/releases/latest). It runs on Apple silicon and Intel Macs with macOS 14 or later.
 
 Unzip it and move **Connection** to Applications. A downloaded copy is blocked by macOS the first time. Try to open it once, then go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 

@@ -5,11 +5,11 @@ import UniformTypeIdentifiers
 
 /// What can be opened at the bottom of either side, under its files.
 enum Panel: String, CaseIterable, Identifiable {
-    case servers, info, transfers, rewind, activity
+    case servers, info, transfers, live, rewind, activity
     var id: Self { self }
-    var name: String { switch self { case .servers: "Servers"; case .info: "Info"; case .transfers: "Transfers"; case .rewind: "Rewind"; case .activity: "Activity" } }
-    var symbol: String { switch self { case .servers: "server.rack"; case .info: "info.circle"; case .transfers: "arrow.up.arrow.down.circle"; case .rewind: "clock.arrow.circlepath"; case .activity: "text.alignleft" } }
-    var tone: Tone { switch self { case .servers: .blue; case .info: .teal; case .transfers: .green; case .rewind: .violet; case .activity: .orange } }
+    var name: String { switch self { case .servers: "Servers"; case .info: "Info"; case .transfers: "Transfers"; case .live: "Live"; case .rewind: "Rewind"; case .activity: "Activity" } }
+    var symbol: String { switch self { case .servers: "server.rack"; case .info: "info.circle"; case .transfers: "arrow.up.arrow.down.circle"; case .live: "eye.circle"; case .rewind: "clock.arrow.circlepath"; case .activity: "text.alignleft" } }
+    var tone: Tone { switch self { case .servers: .blue; case .info: .teal; case .transfers: .green; case .live: .pink; case .rewind: .violet; case .activity: .orange } }
     var key: KeyEquivalent { KeyEquivalent(Character(String(Self.allCases.firstIndex(of: self)! + 1))) }
 }
 
@@ -26,6 +26,7 @@ struct PanelArea: View {
                 case .servers: ServersPanel(pane: pane)
                 case .info: InfoPanel(pane: pane)
                 case .transfers: TransfersPanel()
+                case .live: LivePanel(pane: pane)
                 case .rewind: RewindPanel(pane: pane)
                 case .activity: ActivityPanel(pane: pane)
                 }
@@ -54,15 +55,16 @@ struct PanelArea: View {
         return Button { pane.toggle(p) } label: {
             IconLabel(name: p.name, symbol: p.symbol, tone: p.tone, isOn: on, size: 17)
                 .overlay(alignment: .topTrailing) {
-                    if p == .transfers, running > 0 { Text("\(running)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 4).background(Tone.red.color, in: Capsule()) }
+                    if p == .live, app.auto.needsYou > 0 { Text(app.auto.needsYou > 99 ? "99+" : "\(app.auto.needsYou)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 4).background(Tone.red.color, in: Capsule()) }
+                    else if p == .transfers, running > 0 { Text("\(running)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 4).background(Tone.red.color, in: Capsule()) }
                     else if p == .transfers, failed { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 11)).foregroundStyle(Tone.red.ink) }
                 }
-        }.buttonStyle(.icon(isOn: on)).help(on ? "Close \(p.name)" : p.name).accessibilityLabel(p.name).accessibilityValue(p != .transfers ? "" : running > 0 ? "\(running) running" : failed ? "Some failed" : "").accessibilityAddTraits(on ? .isSelected : [])
+        }.buttonStyle(.icon(isOn: on)).help(on ? "Close \(p.name)" : p.name).accessibilityLabel(p.name).accessibilityValue(p == .live && app.auto.needsYou > 0 ? "\(app.auto.needsYou) need you" : p != .transfers ? "" : running > 0 ? "\(running) running" : failed ? "Some failed" : "").accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
 /// Title row shared by the panels.
-private struct PanelHeader<Actions: View>: View {
+struct PanelHeader<Actions: View>: View {
     let panel: Panel, note: String
     @ViewBuilder let actions: Actions
     var body: some View {

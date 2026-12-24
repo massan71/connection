@@ -94,16 +94,18 @@ enum Dialogs {
 
 /// Answers ssh's questions: from the saved password where that fits, otherwise by asking.
 final class SSHQuestions: @unchecked Sendable {
-    private let server: String, saved: String?, usesKey: Bool
+    private let server: String, saved: String?, usesKey: Bool, asks: Bool
     private let lock = NSLock()
     private var typed: String?
-    init(server: String, saved: String?, usesKey: Bool) { self.server = server; self.saved = saved; self.usesKey = usesKey }
+    /// `asks`: false for work in the background, where nobody may be there to answer.
+    init(server: String, saved: String?, usesKey: Bool, asks: Bool = true) { self.server = server; self.saved = saved; self.usesKey = usesKey; self.asks = asks }
 
     func answer(_ question: String) -> String? {
         let q = question.lowercased()
         let wantsPassword = q.contains("password") && !q.contains("new password"), wantsPassphrase = q.contains("passphrase")
         let known = { [self] in wantsPassword || (wantsPassphrase && usesKey) ? lock.withLock { typed } ?? saved : nil }
         if let k = known() { return k }
+        guard asks else { return nil }
         // ssh waits on this thread, never on the main one.
         let done = DispatchSemaphore(value: 0), reply = Reply()
         Task { @MainActor in

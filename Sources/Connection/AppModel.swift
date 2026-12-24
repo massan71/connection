@@ -48,6 +48,11 @@ final class AppModel {
     private(set) var historyVersion = 0
     let history: History
     @ObservationIgnored private(set) var macs: MacCenter!
+    @ObservationIgnored private(set) var auto: Automation!
+    @ObservationIgnored private(set) var dropZone: DropZone!
+    /// Brings the main window back after it was closed.
+    @ObservationIgnored var showWindow: (() -> Void)?
+    var sheet: AppSheet?
     var isPairing = false
     var handingOver: HandoverRequest?
     let left: Pane, right: Pane
@@ -79,12 +84,14 @@ final class AppModel {
         Task.detached(priority: .background) { h.prune() }
         left.openMac()
         macs = MacCenter(self, folder: support)
+        auto = Automation(self, folder: support); dropZone = DropZone(self)
     }
     func other(_ p: Pane) -> Pane { p === left ? right : left }
 
     // MARK: Servers
 
     func save(_ s: Server) {
+        auto.settingsChanged(s.id)
         if let i = servers.firstIndex(where: { $0.id == s.id }) { servers[i] = s } else { servers.append(s) }
         store()
     }
@@ -94,6 +101,7 @@ final class AppModel {
     }
     private func confirmRemoval(_ s: Server) async {
         guard await Dialogs.choose(s.kind == .mac ? "Unpair “\(s.title)”?" : "Remove “\(s.title)”?", s.kind == .mac ? "That Mac loses access to this one at once. To connect again, both have to be paired again." : "Its saved password and settings are removed from this Mac. Nothing on the server changes.", [s.kind == .mac ? "Unpair" : "Remove", "Cancel"]) == 0, live[s.id] == nil else { return }
+        auto.serverRemoved(s.id)
         servers.removeAll { $0.id == s.id }; store()
         if s.kind == .mac { macs.forget(s.host) }
         for i in [Keychain.Item.password, .vault, .refresh] { Keychain.set(i, s.id.uuidString, nil) }
@@ -111,8 +119,9 @@ final class AppModel {
         return l
     }
     func disconnect(_ l: LiveServer) async {
+        guard await auto.finishEdits(on: l) else { return }
         guard await l.close() else { return Dialogs.show("A drive is still in use", "Close files on the mounted drive, then disconnect again.") }
-        live = live.filter { $0.value !== l }
+        live = live.filter { $0.value !== l }; auto.disconnected(l.server.id)
         for p in [left, right] where p.live === l { p.reset() }
     }
 
@@ -124,6 +133,14 @@ final class AppModel {
         hasReopened = true
         guard Prefs.bool(Prefs.reopens, false), let last = UserDefaults.standard.stringArray(forKey: Prefs.lastConnection), last.count == 2, let s = servers.first(where: { $0.id.uuidString == last[1] }) else { return }
         Task { await (last[0] == "left" ? left : right).open(s) }
+    }
+
+    /// Shows a folder on a connected server (nil: this Mac), on the side where that server already is if possible.
+    func show(_ l: LiveServer?, _ folder: String, select name: String? = nil) async {
+        let p = [left, right].first { l == nil ? $0.isOpen && $0.live == nil : $0.live === l } ?? bookmarkPane
+        active = p
+        await p.visit(l, folder)
+        if let name, p.entries.contains(where: { $0.name == name }) { p.selection = [name] }
     }
 
     /// Shows a site from the bookmark bar, without taking the place of this Mac's files where that can be avoided.
@@ -278,6 +295,41 @@ final class AppModel {
         }
     }
 
+    // MARK: Publishing
+
+    func publish(_ plan: Publisher.Plan, to folder: String, on l: LiveServer, removingOlder: Bool, showing pane: Pane) {
+        let t = Transfer("Publish “\((folder as NSString).lastPathComponent)” to \(l.server.title)", "paperplane", .pink)
+        t.limit = l.server.maxConnections; t.total = plan.bytes * 2
+        begin(t, in: pane)
+        t.task = Task {
+            do {
+                let session = l.factory.make()
+                _ = try await session.connect()
+                defer { session.cancel() }
+                try await Publisher.publish(plan, to: folder, on: session, pool: l.pool, history: history, place: l.place) { phase, p in
+                    Task { @MainActor in
+                        guard t.state == .running else { return }
+                        switch phase {
+                        case .uploading: t.phase = "Uploading, out of sight"; t.update(p)
+                        case .checking: t.phase = "Reading it back"; t.done = plan.bytes + p.bytes; t.connections = 0
+                        case .switching: t.phase = "Switching over"; t.done = t.total
+                        }
+                    }
+                }
+                var note = "Online. Undo in Rewind brings the old version back"
+                if removingOlder {
+                    let old = try await Publisher.older(folder, on: session).dropFirst()
+                    do { for e in old { try await session.delete(e, in: RemotePath.parent(folder)) } } catch { note = "Online, but an earlier version couldn’t be deleted" }
+                }
+                t.done = t.total; t.connections = 0; t.state = .done; t.phase = plan.replaces ? note : "Online"; finished(t)
+            } catch {
+                let cancelled = (error as? RemoteError)?.reason == .cancelled || error is CancellationError
+                t.connections = 0; t.state = cancelled ? .cancelled : .failed(error.localizedDescription); t.phase = cancelled ? "Cancelled, nothing changed" : "Failed"
+            }
+            for p in [left, right] where p.live === l && !p.isBusy { await p.reload() }
+        }
+    }
+
     // MARK: Rewind
 
     func undo(_ c: Change, in pane: Pane) async {
@@ -327,6 +379,8 @@ final class Pane: Identifiable {
     var selection = Set<String>()
     var isBusy = false
     var error: String?
+    /// Good news, shown for a moment.
+    private(set) var notice: String?
     var showsHidden = Prefs.bool(Prefs.showsHidden, false)
     /// The point on the timeline being looked at; nil is now.
     var scrub: UUID?
@@ -366,6 +420,24 @@ final class Pane: Identifiable {
         if p != .rewind { scrub = nil }   // the way back to now is in that panel
     }
 
+    func say(_ text: String) { notice = text; Task { try? await Task.sleep(for: .seconds(6)); if notice == text { notice = nil } } }
+
+    /// Goes straight to a folder on a connected server, or on this Mac.
+    func visit(_ l: LiveServer?, _ folder: String) async {
+        let isSame = isOpen && live === l
+        if !isSame { location = l.map { .server($0) } ?? .mac; back = []; entries = []; path = folder; scrub = nil }
+        await go(folder, remember: isSame)
+    }
+    /// A link to a file that stops working by itself, put on the clipboard.
+    func copyLink(_ e: RemoteEntry, seconds: Int) async {
+        guard let s = session as? LinkingSession else { return }
+        do {
+            let url = try await s.link(RemotePath.join(path, e.name), seconds: seconds)
+            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            say("Link copied. Anyone who has it can download “\(e.name)” until \(Date().addingTimeInterval(Double(seconds)).formatted(date: .abbreviated, time: .shortened)).")
+        } catch { self.error = error.localizedDescription }
+    }
+
     func openMac() { location = .mac; back = []; Task { await go(Prefs.firstFolder, remember: false) } }
     func open(_ s: Server) async {
         isBusy = true; error = nil
@@ -402,7 +474,10 @@ final class Pane: Identifiable {
         let full = RemotePath.join(path, e.name)
         switch e.kind {
         case .directory, .symlink: await go(full)
-        case .file: if live == nil { NSWorkspace.shared.open(URL(fileURLWithPath: full)) } else if app.other(self).isOpen { app.copy([e], from: self, to: app.other(self)) }
+        case .file:
+            if live == nil { NSWorkspace.shared.open(URL(fileURLWithPath: full)) }
+            else if live?.isAntiTamper != true, UserDefaults.standard.string(forKey: Prefs.doubleClick) != "copy" { await app.auto.edit(e, in: self) }
+            else if app.other(self).isOpen { app.copy([e], from: self, to: app.other(self)) }
         }
     }
 

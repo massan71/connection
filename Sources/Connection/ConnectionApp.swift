@@ -1,14 +1,16 @@
 import FTPCore
 import SwiftUI
+import UserNotifications
 
 struct ConnectionApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
     @State private var app = AppModel()
     @AppStorage(BookmarkBar.setting) private var showsBookmarks = true
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         Window("Connection", id: "main") {
-            MainView().environment(app).frame(minWidth: 860, minHeight: 600).onAppear { delegate.app = app; app.reopenLast() }
+            MainView().environment(app).frame(minWidth: 900, minHeight: 600).onAppear { delegate.app = app; app.showWindow = { openWindow(id: "main") }; app.auto.start(); app.dropZone.update(); app.reopenLast() }
         }
         .defaultSize(width: 1180, height: 720)
         .commands {
@@ -24,6 +26,7 @@ struct ConnectionApp: App {
                 ForEach(Panel.allCases) { p in Toggle(p.name, isOn: Binding(get: { app.active.panel == p }, set: { app.active.show($0 ? p : nil) })).keyboardShortcut(p.key, modifiers: [.command, .option]) }
                 Divider()
             }
+            CommandGroup(after: .textEditing) { Button("Search Servers…") { app.sheet = .search }.keyboardShortcut("f") }
             CommandMenu("Go") {
                 Button("Back") { Task { await app.active.goBack() } }.keyboardShortcut("[").disabled(!app.active.canGoBack)
                 Button("Enclosing Folder") { Task { await app.active.go(RemotePath.parent(app.active.path)) } }.keyboardShortcut(.upArrow)
@@ -51,10 +54,14 @@ struct ConnectionApp: App {
         Settings { SettingsView().environment(app) }
     }
 
-    final class Delegate: NSObject, NSApplicationDelegate {
+    final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
         @MainActor var app: AppModel?
-        func applicationDidFinishLaunching(_ n: Notification) { NSApp.setActivationPolicy(.regular); Prefs.applyAppearance(); NSApp.activate() }
-        func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { (app?.live.isEmpty ?? true) && app?.macs.isReachable != true }
+        func applicationDidFinishLaunching(_ n: Notification) { NSApp.setActivationPolicy(.regular); Prefs.applyAppearance(); NSApp.activate(); if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self } }
+        nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+        nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+            await MainActor.run { NSApp.activate(); app?.showWindow?(); app?.showLive() }
+        }
+        func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { (app?.live.isEmpty ?? true) && app?.macs.isReachable != true && app?.auto.isActive != true && app?.dropZone.isShown != true }
         /// Drives must be ejected before the app that feeds them goes away.
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
             guard let app else { return .terminateNow }

@@ -16,7 +16,7 @@ public struct S3Endpoint: Sendable {
 }
 
 /// Amazon S3 and compatible storage. Paths are "/bucket/key"; a folder is a key prefix.
-public final class S3Session: SegmentedSession, @unchecked Sendable {
+public final class S3Session: SegmentedSession, LinkingSession, @unchecked Sendable {
     private let endpoint: S3Endpoint
     private let http: HTTPClient
     private let partSize: Int64
@@ -236,10 +236,7 @@ public final class S3Session: SegmentedSession, @unchecked Sendable {
             .joined(separator: "\n")
         let scope = "\(day)/\(endpoint.region)/s3/aws4_request"
         let toSign = "AWS4-HMAC-SHA256\n\(stamp)\n\(scope)\n" + Self.hex(SHA256.hash(data: Data(canonical.utf8)))
-        var key = Data("AWS4\(endpoint.secretKey)".utf8)
-        for piece in [day, endpoint.region, "s3", "aws4_request", toSign] {
-            key = Data(HMAC<SHA256>.authenticationCode(for: Data(piece.utf8), using: SymmetricKey(data: key)))
-        }
+        let key = signature(toSign, day: day)
 
         var request = URLRequest(url: url.url!)
         request.httpMethod = method
@@ -247,6 +244,30 @@ public final class S3Session: SegmentedSession, @unchecked Sendable {
         request.setValue("AWS4-HMAC-SHA256 Credential=\(endpoint.accessKey)/\(scope), SignedHeaders=\(names.joined(separator: ";")), Signature=\(Self.hex(key))",
                          forHTTPHeaderField: "Authorization")
         return request
+    }
+
+    // MARK: Links
+
+    public let linkTimes = LinkTimes.upTo(7 * 86_400)   // the most S3 allows
+    public func link(_ path: String, seconds: Int) async throws -> URL {
+        try requireKey(path, "Only files can have a link.")
+        return presigned(path, seconds: seconds, now: Date())
+    }
+    func presigned(_ path: String, seconds: Int, now: Date) -> URL {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        let stamp = f.string(from: now), scope = "\(stamp.prefix(8))/\(endpoint.region)/s3/aws4_request"
+        let query = Percent.query([("X-Amz-Algorithm", "AWS4-HMAC-SHA256"), ("X-Amz-Credential", "\(endpoint.accessKey)/\(scope)"), ("X-Amz-Date", stamp),
+                                   ("X-Amz-Expires", String(seconds)), ("X-Amz-SignedHeaders", "host")])   // already in the order that's signed
+        let encoded = Percent.encode(path, keepSlash: true), host = (endpoint.url.host ?? "") + (endpoint.url.port.map { ":\($0)" } ?? "")
+        let canonical = ["GET", encoded, query, "host:\(host)\n", "host", "UNSIGNED-PAYLOAD"].joined(separator: "\n")
+        let toSign = "AWS4-HMAC-SHA256\n\(stamp)\n\(scope)\n" + Self.hex(SHA256.hash(data: Data(canonical.utf8)))
+        return URL(string: "\(endpoint.url.scheme ?? "https")://\(host)\(encoded)?\(query)&X-Amz-Signature=\(Self.hex(signature(toSign, day: String(stamp.prefix(8)))))")!
+    }
+    private func signature(_ toSign: String, day: String) -> Data {
+        var key = Data("AWS4\(endpoint.secretKey)".utf8)
+        for piece in [day, endpoint.region, "s3", "aws4_request", toSign] { key = Data(HMAC<SHA256>.authenticationCode(for: Data(piece.utf8), using: SymmetricKey(data: key))) }
+        return key
     }
     private static func hex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
         bytes.map { String(format: "%02x", $0) }.joined()

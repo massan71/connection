@@ -5,8 +5,8 @@ import SwiftUI
 enum Prefs {
     static let appearance = "appearance", startFolder = "startFolder", showsHidden = "showsHiddenFiles", compares = "comparesAtLaunch"
     static let opensTransfers = "opensTransfersPanel", clearsFinished = "clearsFinishedTransfers", connections = "newServerConnections"
-    static let reopens = "reopensLastConnection", lastConnection = "lastConnection"
-    static func bool(_ key: String, _ standard: Bool) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? standard }
+    static let reopens = "reopensLastConnection", lastConnection = "lastConnection", doubleClick = "doubleClickOnServer"
+    static func bool(_ key: String, _ standard: Bool) -> Bool { UserDefaults.standard.object(forKey: key) == nil ? standard : UserDefaults.standard.bool(forKey: key) }
     /// The folder this Mac's side opens in; home if none was chosen or it's gone.
     static var firstFolder: String {
         guard let f = UserDefaults.standard.string(forKey: startFolder), !f.isEmpty else { return NSHomeDirectory() }
@@ -43,6 +43,11 @@ struct SettingsView: View {
     @AppStorage(Prefs.startFolder) private var startFolder = ""
     @AppStorage(Prefs.showsHidden) private var showsHidden = false
     @AppStorage(Prefs.compares) private var compares = false
+    @AppStorage(Prefs.doubleClick) private var doubleClick = "edit"
+    @AppStorage(TextEditors.setting) private var editor = ""
+    @AppStorage(DropZone.setting) private var dropZone = false
+    @AppStorage(DropZone.server) private var dropServer = ""
+    @AppStorage(DropZone.folder) private var dropFolder = ""
     @AppStorage(Prefs.opensTransfers) private var opensTransfers = true
     @AppStorage(Prefs.clearsFinished) private var clearsFinished = false
     @AppStorage(Prefs.connections) private var connections = 8
@@ -71,7 +76,13 @@ struct SettingsView: View {
             PrefRow("Bookmarks") { Toggle("Show the bookmark bar", isOn: $showsBookmarks) }
             PrefRow("When it opens", "On the side it was last on. You may be asked for a password.") { Toggle("Open the last connection again", isOn: $reopens) }
         case .files:
-            PrefTitle("What you see first", "These apply the next time Connection opens.")
+            PrefTitle("Working with files", "The first folder and what both sides show apply the next time Connection opens.")
+            PrefRow("Double-click on a server", "Edited files are sent back each time you save them, and Rewind keeps the version before.") {
+                Picker("Double-click on a server", selection: $doubleClick) { Text("Edits the file").tag("edit"); Text("Copies it to the other side").tag("copy") }.labelsHidden().fixedSize()
+            }
+            PrefRow("Text and code", "Other files open in their usual app.") {
+                Picker("Text and code", selection: $editor) { Text("Automatic").tag(""); ForEach(TextEditors.installed, id: \.id) { Text($0.name).tag($0.id) } }.labelsHidden().fixedSize()
+            }
             PrefRow("This Mac opens in") {
                 HStack {
                     Text(startFolder.isEmpty ? "Your home folder" : (startFolder as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
@@ -85,6 +96,15 @@ struct SettingsView: View {
             PrefRow("New servers use") { Stepper("Up to \(connections) connection\(connections == 1 ? "" : "s")", value: $connections, in: 1...16).monospacedDigit() }
             PrefRow("When one starts") { Toggle("Open the Transfers panel", isOn: $opensTransfers) }
             PrefRow("When one is done") { Toggle("Remove it from the list", isOn: $clearsFinished) }
+            PrefRow("Menu bar", "Drop files on the icon to send them, even when the window is closed. An empty folder means the one the server starts in.") {
+                Toggle("Show the Connection icon", isOn: $dropZone).onChange(of: dropZone) { app.dropZone.update() }
+                if dropZone {
+                    HStack {
+                        Picker("Send to", selection: $dropServer) { Text("Choose a server").tag(""); ForEach(app.servers.filter { $0.kind != .evidence }) { Text($0.title).tag($0.id.uuidString) } }.fixedSize()
+                        TextField("Folder", text: $dropFolder, prompt: Text("Folder on the server")).labelsHidden()
+                    }
+                }
+            }
         case .rewind:
             PrefTitle("Going back in time", "Old versions are kept on this Mac for 30 days, up to 5 GB in total. They aren’t encrypted.")
             PrefRow("Keep up to") { HStack { TextField("Keep up to", value: $limit, format: .number.grouping(.never)).labelsHidden().frame(width: 80); Text("MB for each change") } }
